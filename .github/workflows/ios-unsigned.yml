@@ -1,0 +1,30 @@
+name: Build unsigned iPhone IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned IPA
+        shell: bash
+        run: bash scripts/build-unsigned-ipa.sh "$RUNNER_TEMP/unsigned-ipa"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PageFlow-unsigned-iphoneos
+          path: ${{ runner.temp }}/unsigned-ipa/PageFlow-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

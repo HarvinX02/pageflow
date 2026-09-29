@@ -1,0 +1,145 @@
+import CoreGraphics
+import Foundation
+
+/// Runs on the video analysis queue. Timestamps must come from one monotonic clock.
+struct AutoCaptureGate {
+    struct Observation {
+        let timestamp: TimeInterval
+        /// Vision coordinates, ordered top-left, top-right, bottom-right, bottom-left.
+        let corners: [CGPoint]
+        /// Grayscale samples resampled into a page-relative grid.
+        let fingerprint: [UInt8]
+    }
+
+    enum Outcome: Equatable {
+        case searching
+        case holdStill
+        case waitingForTurn
+        case capturing
+        case captureNow
+    }
+
+    private struct Sample {
+        let timestamp: TimeInterval
+        let corners: [CGPoint]
+        let fingerprint: [UInt8]
+    }
+
+    private var previous: Sample?
+    private var stableSince: TimeInterval?
+    private var stableFrames = 0
+    private var missingFrames = 0
+    private var capturedFingerprint: [UInt8]?
+    private var pendingFingerprint: [UInt8]?
+    private var sawTurn = false
+    private var captureInProgress = false
+
+    mutating func reset() {
+        self = AutoCaptureGate()
+    }
+
+    mutating func observe(_ observation: Observation?, autoEnabled: Bool) -> Outcome {
+        guard let observation,
+              observation.corners.count == 4,
+              !observation.fingerprint.isEmpty,
+              pageArea(observation.corners) >= 0.12 else {
+            missingFrames += 1
+            previous = nil
+            stableSince = nil
+            stableFrames = 0
+            if capturedFingerprint != nil && missingFrames >= 2 {
+                sawTurn = true
+            }
+            return captureInProgress ? .capturing : .searching
+        }
+
+        missingFrames = 0
+        let current = Sample(
+            timestamp: observation.timestamp,
+            corners: observation.corners,
+            fingerprint: observation.fingerprint
+        )
+
+        if let previous {
+            let cornerMotion = maximumCornerMotion(previous.corners, current.corners)
+            let imageMotion = fingerprintDistance(previous.fingerprint, current.fingerprint)
+            if cornerMotion > 0.018 || imageMotion > 0.045 || current.timestamp < previous.timestamp {
+                stableSince = current.timestamp
+                stableFrames = 1
+                if capturedFingerprint != nil && (cornerMotion > 0.035 || imageMotion > 0.055) {
+                    sawTurn = true
+                }
+            } else {
+                stableFrames += 1
+            }
+        } else {
+            stableSince = current.timestamp
+            stableFrames = 1
+        }
+        previous = current
+
+        if captureInProgress { return .capturing }
+
+        if let capturedFingerprint {
+            let difference = fingerprintDistance(capturedFingerprint, current.fingerprint)
+            if difference > 0.06 { sawTurn = true }
+            if difference < 0.018 && stableFrames >= 3 { sawTurn = false }
+            if !sawTurn || difference < 0.028 { return .waitingForTurn }
+        }
+
+        guard autoEnabled else { return .waitingForTurn }
+        guard let stableSince,
+              current.timestamp - stableSince >= 0.45,
+              stableFrames >= 3 else {
+            return .holdStill
+        }
+
+        pendingFingerprint = current.fingerprint
+        captureInProgress = true
+        sawTurn = false
+        return .captureNow
+    }
+
+    mutating func beginManualCapture() -> Bool {
+        guard !captureInProgress else { return false }
+        captureInProgress = true
+        pendingFingerprint = previous?.fingerprint
+        sawTurn = false
+        return true
+    }
+
+    mutating func finishCapture(success: Bool) {
+        guard captureInProgress else { return }
+        if success {
+            if let pendingFingerprint { capturedFingerprint = pendingFingerprint }
+        }
+        if let capturedFingerprint, let previous {
+            sawTurn = fingerprintDistance(capturedFingerprint, previous.fingerprint) > 0.028
+        }
+        pendingFingerprint = nil
+        captureInProgress = false
+        stableSince = previous?.timestamp
+        stableFrames = previous == nil ? 0 : 1
+    }
+
+    private func maximumCornerMotion(_ lhs: [CGPoint], _ rhs: [CGPoint]) -> CGFloat {
+        zip(lhs, rhs).map { a, b in hypot(a.x - b.x, a.y - b.y) }.max() ?? 1
+    }
+
+    private func pageArea(_ corners: [CGPoint]) -> CGFloat {
+        let doubled = zip(corners, Array(corners.dropFirst()) + [corners[0]])
+            .reduce(CGFloat.zero) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y }
+        return abs(doubled) / 2
+    }
+
+    /// Removing the mean makes auto-exposure changes less likely to count as a new page.
+    private func fingerprintDistance(_ lhs: [UInt8], _ rhs: [UInt8]) -> Double {
+        guard lhs.count == rhs.count, !lhs.isEmpty else { return 1 }
+        let leftMean = Double(lhs.reduce(0) { $0 + Int($1) }) / Double(lhs.count)
+        let rightMean = Double(rhs.reduce(0) { $0 + Int($1) }) / Double(rhs.count)
+        let total = zip(lhs, rhs).reduce(0.0) { total, pair in
+            total + abs((Double(pair.0) - leftMean) - (Double(pair.1) - rightMean))
+        }
+        return total / (Double(lhs.count) * 255)
+    }
+}
