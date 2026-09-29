@@ -125,9 +125,9 @@ The current feature has a clear boundary: it is not a general automatic image-wa
 
 ### 7. 批量删除与页面管理 / Batch deletion and page management
 
-页面列表提供选择模式、全选、批量删除确认和单页删除。删除前会验证所有选中的 ID 都仍属于当前任务，避免过期界面状态只删除一部分页面。删除时先更新内存与持久化索引，再清理对应的原图和缩略图；批量删除不可撤销。
+“扫描任务”列表顶部提供当前任务的垃圾桶按钮；也可长按或左滑任意任务后删除。删除前必须确认，操作会一并移除该任务的扫描页、缩略图和识别文字；删除最后一个任务时会自动新建一个空任务，让相机可以继续扫描。页面列表另提供选择模式、全选、批量删除确认和单页删除。删除前会验证所有选中的 ID 都仍属于当前任务，避免过期界面状态只删除一部分页面。删除时先更新内存与持久化索引，再清理对应的原图和缩略图；删除不可撤销。
 
-The page list provides selection mode, Select All, deletion confirmation, and single-page deletion. Before deletion, all selected IDs are verified to still belong to the active job, avoiding a stale UI state that deletes only part of the intended selection. Deletion updates memory and the persisted index, then removes matching originals and thumbnails. Batch deletion cannot be undone.
+The Scan Jobs list has a toolbar trash button for the current job, and any job can also be deleted by long press or swipe. Confirmation is required. Deleting a job removes its scan pages, thumbnails, and recognized text; deleting the last job automatically creates an empty job so the camera can keep scanning. The page list also provides selection mode, Select All, deletion confirmation, and single-page deletion. Before deletion, all selected IDs are verified to still belong to the active job, avoiding a stale UI state that deletes only part of the intended selection. Deletion updates memory and the persisted index, then removes matching originals and thumbnails. Deletion cannot be undone.
 
 实现见 [PageViews.swift](PageFlow/PageViews.swift) 和 [ScanLibrary.swift](PageFlow/ScanLibrary.swift)。/ See [PageViews.swift](PageFlow/PageViews.swift) and [ScanLibrary.swift](PageFlow/ScanLibrary.swift).
 

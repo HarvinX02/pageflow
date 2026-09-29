@@ -30,6 +30,8 @@ struct DocumentLibraryView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var renaming = false
     @State private var titleDraft = ""
+    @State private var documentPendingDeletion: ScanDocument?
+    @State private var errorMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -66,6 +68,16 @@ struct DocumentLibraryView: View {
                             titleDraft = document.title
                             renaming = true
                         }
+                        Button("删除任务", systemImage: "trash", role: .destructive) {
+                            documentPendingDeletion = document
+                        }
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) {
+                            documentPendingDeletion = document
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
                     }
                 }
             }
@@ -75,7 +87,14 @@ struct DocumentLibraryView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        documentPendingDeletion = library.activeDocument
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .accessibilityLabel("删除当前扫描任务")
+                    .disabled(library.activeDocument == nil || library.pendingCaptureCount > 0)
                     Button {
                         library.createDocument()
                         dismiss()
@@ -89,6 +108,35 @@ struct DocumentLibraryView: View {
                 TextField("名称", text: $titleDraft)
                 Button("保存") { library.renameActiveDocument(titleDraft) }
                 Button("取消", role: .cancel) {}
+            }
+            .confirmationDialog(
+                "删除“\(documentPendingDeletion?.title ?? "")”？",
+                isPresented: Binding(
+                    get: { documentPendingDeletion != nil },
+                    set: { if !$0 { documentPendingDeletion = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("删除任务", role: .destructive) {
+                    guard let document = documentPendingDeletion else { return }
+                    do {
+                        try library.removeDocument(document.id)
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                    documentPendingDeletion = nil
+                }
+                Button("取消", role: .cancel) { documentPendingDeletion = nil }
+            } message: {
+                Text("任务中的扫描页、缩略图和已识别文字将一并删除，无法恢复。")
+            }
+            .alert("操作未完成", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
             }
         }
     }

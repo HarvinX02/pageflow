@@ -170,15 +170,7 @@ final class ScanLibrary: ObservableObject {
     func createDocument() -> UUID {
         let id = UUID()
         guard !persistenceLocked else { return id }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        let document = ScanDocument(
-            id: id,
-            title: "扫描 \(formatter.string(from: Date()))",
-            createdAt: Date(),
-            pages: [],
-            watermarkText: nil
-        )
+        let document = newDocument(id: id)
         documents.insert(document, at: 0)
         activeDocumentID = id
         queueIndexSave()
@@ -189,6 +181,29 @@ final class ScanLibrary: ObservableObject {
         guard documents.contains(where: { $0.id == id }) else { return }
         activeDocumentID = id
         queueIndexSave()
+    }
+
+    func removeDocument(_ id: UUID) throws {
+        guard !persistenceLocked else { throw ScanLibraryError.libraryUnavailable }
+        guard let index = documents.firstIndex(where: { $0.id == id })
+        else { throw ScanLibraryError.documentUnavailable }
+        guard id != activeDocumentID || pendingCaptureCount == 0
+        else { throw ScanLibraryError.captureInProgress }
+
+        let removed = documents.remove(at: index)
+        let removedPageIDs = Set(removed.pages.map(\.id))
+        failedOCRPageIDs.subtract(removedPageIDs)
+        let files = removed.pages.flatMap { [imageURL(for: $0), thumbnailURL(for: $0)] }
+
+        if activeDocumentID == id {
+            activeDocumentID = documents.first?.id
+        }
+        if documents.isEmpty {
+            let document = newDocument()
+            documents = [document]
+            activeDocumentID = document.id
+        }
+        queueIndexSave(removingAfterWrite: files)
     }
 
     func renameActiveDocument(_ title: String) {
@@ -460,6 +475,18 @@ final class ScanLibrary: ObservableObject {
 
     private var activeIndex: Int? {
         documents.firstIndex { $0.id == activeDocumentID }
+    }
+
+    private func newDocument(id: UUID = UUID()) -> ScanDocument {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return ScanDocument(
+            id: id,
+            title: "扫描 \(formatter.string(from: Date()))",
+            createdAt: Date(),
+            pages: [],
+            watermarkText: nil
+        )
     }
 
     private func completeCapture(

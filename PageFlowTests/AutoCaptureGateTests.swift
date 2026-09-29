@@ -267,6 +267,60 @@ final class ScanLibraryBatchDeleteTests: XCTestCase {
             ))
         }
     }
+
+    func testDocumentDeletionRemovesFilesAndKeepsAnActiveTask() async throws {
+        let baseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PageFlow-document-delete-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: baseURL) }
+        let rootURL = baseURL.appendingPathComponent("PageFlow", isDirectory: true)
+        let pagesURL = rootURL.appendingPathComponent("Pages", isDirectory: true)
+        let indexURL = rootURL.appendingPathComponent("library.json")
+        try FileManager.default.createDirectory(at: pagesURL, withIntermediateDirectories: true)
+
+        let removedPage = ScanPage(id: UUID(), capturedAt: Date(),
+                                   imageFileName: "removed.jpg", recognizedText: "Remove")
+        let keptPage = ScanPage(id: UUID(), capturedAt: Date(),
+                                imageFileName: "kept.jpg", recognizedText: "Keep")
+        let removedDocument = ScanDocument(id: UUID(), title: "Remove", createdAt: Date(),
+                                           pages: [removedPage], watermarkText: nil)
+        let keptDocument = ScanDocument(id: UUID(), title: "Keep", createdAt: Date(),
+                                        pages: [keptPage], watermarkText: nil)
+        try JSONEncoder().encode(TestIndex(documents: [removedDocument, keptDocument],
+                                            activeDocumentID: removedDocument.id))
+            .write(to: indexURL, options: .atomic)
+        for fileName in ["removed.jpg", "removed-thumb.jpg", "kept.jpg", "kept-thumb.jpg"] {
+            try Data([1]).write(to: pagesURL.appendingPathComponent(fileName))
+        }
+
+        let library = await MainActor.run { ScanLibrary(baseURL: baseURL) }
+        try await MainActor.run { try library.removeDocument(removedDocument.id) }
+        let remaining = await MainActor.run { (library.documents, library.activeDocumentID) }
+        XCTAssertEqual(remaining.0.map(\.id), [keptDocument.id])
+        XCTAssertEqual(remaining.1, keptDocument.id)
+
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            let persisted = try? JSONDecoder().decode(TestIndex.self, from: Data(contentsOf: indexURL))
+            let removedFilesGone = !FileManager.default.fileExists(
+                atPath: pagesURL.appendingPathComponent("removed.jpg").path
+            ) && !FileManager.default.fileExists(
+                atPath: pagesURL.appendingPathComponent("removed-thumb.jpg").path
+            )
+            if persisted?.documents.map(\.id) == [keptDocument.id] && removedFilesGone { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        } while Date() < deadline
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("removed.jpg").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("removed-thumb.jpg").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("kept.jpg").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("kept-thumb.jpg").path))
+
+        try await MainActor.run { try library.removeDocument(keptDocument.id) }
+        let replacement = await MainActor.run { (library.documents, library.activeDocumentID) }
+        XCTAssertEqual(replacement.0.count, 1)
+        XCTAssertTrue(replacement.0[0].pages.isEmpty)
+        XCTAssertEqual(replacement.1, replacement.0[0].id)
+    }
 }
 
 final class ScannerFrameOrientationTests: XCTestCase {
