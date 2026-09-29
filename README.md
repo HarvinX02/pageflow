@@ -14,6 +14,22 @@
 
 `PageFlow-unsigned.ipa` 不能直接点击安装；它需要在安装时签名。不要将 Apple Account 密码、证书或私钥放入 GitHub 仓库或 Actions。AltStore **Classic** 可安装 IPA，AltStore PAL 不适用。通过 TestFlight/App Store 分发则需要付费 Apple Developer Program 和另一套签名上传流程。
 
+## 付费开发者账号：TestFlight
+
+已加入 Apple Developer Program 时，使用 TestFlight 安装更合适：不需要 AltStore 或开发者模式，也不需要 7 天刷新；每个测试构建可使用 90 天。
+
+1. 在 [Apple Developer Identifiers](https://developer.apple.com/account/resources/identifiers/list) 新建 App ID：`cn.juanye.pageflow`。
+2. 在 [App Store Connect](https://appstoreconnect.apple.com/apps) 点击“+ → 新建 App”，平台选 iOS，名称填 `PageFlow`，Bundle ID 选择 `cn.juanye.pageflow`，SKU 可填 `pageflow-ios`。
+3. 在 App Store Connect 的“用户和访问 → 集成 → 密钥”创建 API Key，权限选“管理员”，下载一次性的 `.p8` 文件并妥善保存。
+4. 打开 GitHub 仓库的 **Settings → Secrets and variables → Actions**，添加以下四个 Repository secrets：
+   - `APPLE_TEAM_ID`：Developer 网站 Membership 页显示的 Team ID。
+   - `APP_STORE_CONNECT_API_KEY_ID`：刚创建的 API Key 的 Key ID。
+   - `APP_STORE_CONNECT_ISSUER_ID`：Keys 页面显示的 Issuer ID。
+   - `APP_STORE_CONNECT_API_KEY_P8`：`.p8` 文件的完整内容，包含首尾 `BEGIN PRIVATE KEY` 与 `END PRIVATE KEY` 行。
+5. 打开 **Actions → Publish PageFlow to TestFlight → Run workflow**。工作流会使用 GitHub 的 macOS 运行器签名、上传；上传完成且 Apple 处理完构建后，在 iPhone 安装 TestFlight，从 TestFlight 中安装 PageFlow。
+
+API Key 的 `.p8` 文件只能下载一次。它只应保存在你的本机和 GitHub Secret 中，绝不能提交到仓库。
+
 已有 Git for Windows 时，也可以在本目录运行以下命令；把最后一行的仓库地址换成你创建的私人仓库地址：
 
 ```powershell
