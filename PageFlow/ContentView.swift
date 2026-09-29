@@ -82,8 +82,8 @@ struct ContentView: View {
             ShareSheet(url: item.url)
         }
         .confirmationDialog("导出扫描", isPresented: $showingExport, titleVisibility: .visible) {
-            Button("PDF · A4") { exportPDF(.a4) }
-            Button("PDF · A5") { exportPDF(.a5) }
+            Button("纯文字 PDF · A4") { exportPDF(.a4, content: .text) }
+            Button("纯文字 PDF · A5") { exportPDF(.a5, content: .text) }
             Button("文字 · TXT") { exportText() }
         }
         .alert("操作未完成", isPresented: Binding(
@@ -278,14 +278,14 @@ struct ContentView: View {
         }
     }
 
-    private func exportPDF(_ paper: PDFPaper) {
+    private func exportPDF(_ paper: PDFPaper, content: PDFContent) {
         guard !scanner.isCapturing else {
             errorMessage = "当前页面正在扫描，请稍后导出。"
             return
         }
         isExporting = true
         scanner.stop()
-        library.enqueuePDFExport(paper: paper) { result in
+        library.enqueuePDFExport(paper: paper, content: content) { result in
             isExporting = false
             switch result {
             case .success(let url): sharedFile = SharedFile(url: url)

@@ -98,6 +98,8 @@ struct PageListView: View {
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var errorMessage: String?
+    @State private var showingWatermarkRemoval = false
+    @State private var watermarkPhrase = ""
 
     var body: some View {
         NavigationStack {
@@ -145,7 +147,28 @@ struct PageListView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) { EditButton() }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Button("批量去除水印文字", systemImage: "minus.circle") {
+                            watermarkPhrase = library.activeDocument?.watermarkText ?? ""
+                            showingWatermarkRemoval = true
+                        }
+                        if library.activeDocument?.watermarkText != nil {
+                            Button("停止水印过滤", systemImage: "xmark.circle") {
+                                library.clearWatermarkText()
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("扫描文字操作")
+                    EditButton()
+                }
+            }
+            .alert("批量去除水印文字", isPresented: $showingWatermarkRemoval) {
+                TextField("输入水印文字", text: $watermarkPhrase)
+                Button("去除") { library.removeWatermarkText(watermarkPhrase) }
+                Button("取消", role: .cancel) {}
             }
             .alert("操作未完成", isPresented: Binding(
                 get: { errorMessage != nil },
@@ -164,6 +187,8 @@ private struct PageDetailView: View {
     let pageID: UUID
     @State private var selectedTab = 0
     @State private var image: UIImage?
+    @State private var showingTextEditor = false
+    @State private var textDraft = ""
 
     private var page: ScanPage? {
         library.activePages.first { $0.id == pageID }
@@ -206,6 +231,45 @@ private struct PageDetailView: View {
         }
         .navigationTitle("第 \((library.activePages.firstIndex { $0.id == pageID } ?? 0) + 1) 页")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if selectedTab == 1 {
+                    Menu {
+                        Button("编辑文字", systemImage: "pencil") {
+                            textDraft = page?.recognizedText ?? ""
+                            showingTextEditor = true
+                        }
+                        .disabled(page?.recognizedText == nil)
+                        Button("重新识别", systemImage: "text.viewfinder") {
+                            library.retryOCR(for: pageID)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("文字操作")
+                }
+            }
+        }
+        .sheet(isPresented: $showingTextEditor) {
+            NavigationStack {
+                TextEditor(text: $textDraft)
+                    .font(.system(size: 16))
+                    .padding(12)
+                    .navigationTitle("校对文字")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("取消") { showingTextEditor = false }
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("保存") {
+                                library.updateRecognizedText(textDraft, for: pageID)
+                                showingTextEditor = false
+                            }
+                        }
+                    }
+            }
+        }
         .task(id: pageID) {
             if let page { image = library.image(for: page) }
         }

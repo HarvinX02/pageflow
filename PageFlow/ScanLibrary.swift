@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import UIKit
 import Vision
@@ -14,6 +15,7 @@ struct ScanDocument: Identifiable, Codable, Equatable, Sendable {
     var title: String
     let createdAt: Date
     var pages: [ScanPage]
+    var watermarkText: String?
 }
 
 enum PDFPaper: String, CaseIterable, Identifiable, Sendable {
@@ -30,6 +32,11 @@ enum PDFPaper: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum PDFContent: Equatable, Sendable {
+    case text
+    case originalImage
+}
+
 enum ScanLibraryError: LocalizedError {
     case noActiveDocument
     case emptyDocument
@@ -38,6 +45,8 @@ enum ScanLibraryError: LocalizedError {
     case invalidPageOrder
     case ocrInProgress
     case ocrFailed
+    case emptyRecognizedText
+    case pdfLayoutFailed
     case libraryUnavailable
     case documentUnavailable
     case captureInProgress
@@ -52,6 +61,8 @@ enum ScanLibraryError: LocalizedError {
         case .invalidPageOrder: "无法调整扫描页顺序。"
         case .ocrInProgress: "文字识别尚未完成，请稍后再导出。"
         case .ocrFailed: "有页面未能完成文字识别，请重新扫描该页。"
+        case .emptyRecognizedText: "没有识别到可导出的文字，请检查扫描页。"
+        case .pdfLayoutFailed: "文字 PDF 排版失败，请重试。"
         case .libraryUnavailable: "扫描资料库无法安全写入，请先处理资料库错误。"
         case .documentUnavailable: "扫描任务已不存在，无法保存这一页。"
         case .captureInProgress: "扫描页仍在保存，请稍后再导出。"
@@ -157,7 +168,8 @@ final class ScanLibrary: ObservableObject {
             id: id,
             title: "扫描 \(formatter.string(from: Date()))",
             createdAt: Date(),
-            pages: []
+            pages: [],
+            watermarkText: nil
         )
         documents.insert(document, at: 0)
         activeDocumentID = id
@@ -272,6 +284,47 @@ final class ScanLibrary: ObservableObject {
         queueIndexSave(removingAfterWrite: [imageURL(for: page), thumbnailURL(for: page)])
     }
 
+    func updateRecognizedText(_ text: String, for pageID: UUID) {
+        guard !persistenceLocked,
+              let documentIndex = activeIndex,
+              let pageIndex = documents[documentIndex].pages.firstIndex(where: { $0.id == pageID }),
+              documents[documentIndex].pages[pageIndex].recognizedText != nil
+        else { return }
+        documents[documentIndex].pages[pageIndex].recognizedText =
+            text.trimmingCharacters(in: .whitespacesAndNewlines)
+        failedOCRPageIDs.remove(pageID)
+        queueIndexSave()
+    }
+
+    func retryOCR(for pageID: UUID) {
+        guard !persistenceLocked,
+              let documentIndex = activeIndex,
+              let pageIndex = documents[documentIndex].pages.firstIndex(where: { $0.id == pageID })
+        else { return }
+        documents[documentIndex].pages[pageIndex].recognizedText = nil
+        failedOCRPageIDs.remove(pageID)
+        queueIndexSave()
+        scheduleOCR(for: documents[documentIndex].pages[pageIndex])
+    }
+
+    func removeWatermarkText(_ phrase: String) {
+        let watermark = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !persistenceLocked, !watermark.isEmpty, let documentIndex = activeIndex else { return }
+        documents[documentIndex].watermarkText = watermark
+        for pageIndex in documents[documentIndex].pages.indices {
+            guard let text = documents[documentIndex].pages[pageIndex].recognizedText else { continue }
+            documents[documentIndex].pages[pageIndex].recognizedText =
+                Self.cleanedText(text, removing: watermark)
+        }
+        queueIndexSave()
+    }
+
+    func clearWatermarkText() {
+        guard !persistenceLocked, let documentIndex = activeIndex else { return }
+        documents[documentIndex].watermarkText = nil
+        queueIndexSave()
+    }
+
     func movePages(fromOffsets offsets: IndexSet, toOffset destination: Int) throws {
         guard let documentIndex = activeIndex else { throw ScanLibraryError.noActiveDocument }
         var pages = documents[documentIndex].pages
@@ -296,17 +349,23 @@ final class ScanLibrary: ObservableObject {
         UIImage(contentsOfFile: thumbnailURL(for: page).path)
     }
 
-    func exportPDF(paper: PDFPaper = .a4) throws -> URL {
+    func exportPDF(paper: PDFPaper = .a4, content: PDFContent = .text) throws -> URL {
         guard pendingCaptureCount == 0 else { throw ScanLibraryError.captureInProgress }
         guard let document = activeDocument else { throw ScanLibraryError.noActiveDocument }
         guard !document.pages.isEmpty else { throw ScanLibraryError.emptyDocument }
         let destination = exportFileURL(for: document, extension: "pdf")
-        try PDFExporter.render(document, paper: paper, pagesURL: pagesURL, to: destination)
+        switch content {
+        case .text:
+            try PDFExporter.renderText(try textForExport(in: document), paper: paper, to: destination)
+        case .originalImage:
+            try PDFExporter.renderImages(document, paper: paper, pagesURL: pagesURL, to: destination)
+        }
         return destination
     }
 
     func enqueuePDFExport(
         paper: PDFPaper,
+        content: PDFContent = .text,
         completion: @escaping (Result<URL, Error>) -> Void
     ) {
         guard pendingCaptureCount == 0 else {
@@ -322,12 +381,28 @@ final class ScanLibrary: ObservableObject {
             return
         }
 
+        let recognizedText: String
+        if content == .text {
+            do { recognizedText = try textForExport(in: document) }
+            catch {
+                completion(.failure(error))
+                return
+            }
+        } else {
+            recognizedText = ""
+        }
+
         let pagesURL = pagesURL
         let destination = exportFileURL(for: document, extension: "pdf")
         exportQueue.addOperation {
             let result: Result<URL, Error>
             do {
-                try PDFExporter.render(document, paper: paper, pagesURL: pagesURL, to: destination)
+                switch content {
+                case .text:
+                    try PDFExporter.renderText(recognizedText, paper: paper, to: destination)
+                case .originalImage:
+                    try PDFExporter.renderImages(document, paper: paper, pagesURL: pagesURL, to: destination)
+                }
                 result = .success(destination)
             } catch {
                 result = .failure(error)
@@ -342,11 +417,7 @@ final class ScanLibrary: ObservableObject {
         guard pendingCaptureCount == 0 else { throw ScanLibraryError.captureInProgress }
         guard let document = activeDocument else { throw ScanLibraryError.noActiveDocument }
         guard !document.pages.isEmpty else { throw ScanLibraryError.emptyDocument }
-        let pending = document.pages.filter { $0.recognizedText == nil }
-        if pending.contains(where: { failedOCRPageIDs.contains($0.id) }) {
-            throw ScanLibraryError.ocrFailed
-        }
-        if !pending.isEmpty { throw ScanLibraryError.ocrInProgress }
+        _ = try textForExport(in: document)
 
         let body = document.pages.enumerated().map { index, page in
             "第 \(index + 1) 页\n\(page.recognizedText ?? "")"
@@ -354,6 +425,19 @@ final class ScanLibrary: ObservableObject {
         let destination = try exportURL(for: document, extension: "txt")
         try Data(body.utf8).write(to: destination, options: .atomic)
         return destination
+    }
+
+    private func textForExport(in document: ScanDocument) throws -> String {
+        let pending = document.pages.filter { $0.recognizedText == nil }
+        if pending.contains(where: { failedOCRPageIDs.contains($0.id) }) {
+            throw ScanLibraryError.ocrFailed
+        }
+        if !pending.isEmpty { throw ScanLibraryError.ocrInProgress }
+        let text = document.pages.compactMap(\.recognizedText)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: "\n\n")
+        guard !text.isEmpty else { throw ScanLibraryError.emptyRecognizedText }
+        return text
     }
 
     private var activeIndex: Int? {
@@ -461,13 +545,22 @@ final class ScanLibrary: ObservableObject {
 
         switch result {
         case .success(let text):
-            documents[documentIndex].pages[pageIndex].recognizedText = text
+            documents[documentIndex].pages[pageIndex].recognizedText = Self.cleanedText(
+                text, removing: documents[documentIndex].watermarkText
+            )
             failedOCRPageIDs.remove(pageID)
             queueIndexSave()
         case .failure(let message):
             failedOCRPageIDs.insert(pageID)
             lastError = "第 \(pageIndex + 1) 页文字识别失败：\(message)"
         }
+    }
+
+    private static func cleanedText(_ text: String, removing watermark: String?) -> String {
+        guard let watermark, !watermark.isEmpty else { return text }
+        return text.replacingOccurrences(
+            of: watermark, with: "", options: [.caseInsensitive, .literal]
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
 }
@@ -628,8 +721,8 @@ private enum CaptureStorage {
     }
 }
 
-private enum PDFExporter {
-    static func render(
+enum PDFExporter {
+    static func renderImages(
         _ document: ScanDocument,
         paper: PDFPaper,
         pagesURL: URL,
@@ -664,6 +757,57 @@ private enum PDFExporter {
         }
     }
 
+    static func renderText(_ text: String, paper: PDFPaper, to destination: URL) throws {
+        let bounds = CGRect(origin: .zero, size: paper.size)
+        let margin: CGFloat = paper == .a4 ? 48 : 36
+        let textBounds = bounds.insetBy(dx: margin, dy: margin)
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineSpacing = 5
+        paragraphStyle.paragraphSpacing = 10
+        paragraphStyle.lineBreakMode = .byWordWrapping
+        let attributed = NSAttributedString(string: text, attributes: [
+            .font: UIFont.systemFont(ofSize: paper == .a4 ? 14 : 12),
+            .foregroundColor: UIColor.black,
+            .paragraphStyle: paragraphStyle
+        ])
+        let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
+        let path = CGPath(rect: textBounds, transform: nil)
+        let renderer = UIGraphicsPDFRenderer(bounds: bounds)
+        var layoutFailed = false
+
+        do {
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try renderer.writePDF(to: destination) { context in
+                var offset = 0
+                while offset < attributed.length {
+                    context.beginPage()
+                    let frame = CTFramesetterCreateFrame(
+                        framesetter, CFRange(location: offset, length: 0), path, nil
+                    )
+                    let visible = CTFrameGetVisibleStringRange(frame)
+                    guard visible.length > 0 else {
+                        layoutFailed = true
+                        break
+                    }
+                    let cgContext = context.cgContext
+                    cgContext.saveGState()
+                    cgContext.translateBy(x: 0, y: bounds.height)
+                    cgContext.scaleBy(x: 1, y: -1)
+                    cgContext.textMatrix = .identity
+                    CTFrameDraw(frame, cgContext)
+                    cgContext.restoreGState()
+                    offset += visible.length
+                }
+            }
+            if layoutFailed { throw ScanLibraryError.pdfLayoutFailed }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
     private static func aspectFit(_ imageSize: CGSize, in bounds: CGRect) -> CGRect {
         guard imageSize.width > 0, imageSize.height > 0 else { return bounds }
         let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
@@ -686,8 +830,81 @@ private enum TextRecognition {
             if !preferred.isEmpty { request.recognitionLanguages = preferred }
         }
         try VNImageRequestHandler(url: url, options: [:]).perform([request])
-        return (request.results ?? [])
-            .compactMap { $0.topCandidates(1).first?.string }
-            .joined(separator: "\n")
+        let lines = (request.results ?? []).compactMap { observation -> OCRTextLine? in
+            guard let text = observation.topCandidates(1).first?.string else { return nil }
+            return OCRTextLine(text: text, box: observation.boundingBox)
+        }
+        return OCRParagraphFormatter.format(lines)
+    }
+}
+
+struct OCRTextLine {
+    let text: String
+    let box: CGRect
+}
+
+enum OCRParagraphFormatter {
+    static func format(_ lines: [OCRTextLine]) -> String {
+        let ordered = lines.compactMap { line -> OCRTextLine? in
+            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : OCRTextLine(text: text, box: line.box)
+        }.sorted {
+            if $0.box.midY != $1.box.midY { return $0.box.midY > $1.box.midY }
+            return $0.box.minX < $1.box.minX
+        }
+        guard let first = ordered.first else { return "" }
+
+        let heights = ordered.map(\.box.height).sorted()
+        let lineHeight = heights[heights.count / 2]
+        let leftEdges = ordered.map(\.box.minX).sorted()
+        let rightEdges = ordered.map(\.box.maxX).sorted()
+        let left = leftEdges[leftEdges.count / 5]
+        let right = rightEdges[rightEdges.count * 4 / 5]
+        let textWidth = max(0, right - left)
+        let indentThreshold = max(lineHeight * 0.8, textWidth * 0.018)
+        let shortLineThreshold = max(lineHeight * 2.2, textWidth * 0.14)
+        let pitches = zip(ordered, ordered.dropFirst())
+            .map { pair in pair.0.box.midY - pair.1.box.midY }
+            .filter { $0 > lineHeight * 0.6 && $0 < lineHeight * 3 }
+            .sorted()
+        let linePitch = pitches.isEmpty ? lineHeight * 1.4 : pitches[pitches.count / 2]
+
+        var paragraphs = [String]()
+        var paragraph = first.text
+        for (previous, current) in zip(ordered, ordered.dropFirst()) {
+            let largeGap = previous.box.midY - current.box.midY >
+                max(linePitch * 1.5, lineHeight * 1.8)
+            let indented = current.box.minX - left > indentThreshold
+            let previousShort = right - previous.box.maxX > shortLineThreshold
+            let returnsToMargin = current.box.minX - left <= indentThreshold
+
+            if largeGap || indented || (previousShort && returnsToMargin) {
+                paragraphs.append(paragraph)
+                paragraph = current.text
+            } else {
+                paragraph += separator(after: paragraph, before: current.text) + current.text
+            }
+        }
+        paragraphs.append(paragraph)
+        return paragraphs.joined(separator: "\n\n")
+    }
+
+    private static func separator(after previous: String, before next: String) -> String {
+        guard let last = previous.last, let first = next.first else { return "" }
+        if last == "-" || last == "\u{00AD}" || isCJK(last) || isCJK(first) { return "" }
+        if ",.;:!?)]}".contains(first) { return "" }
+        return " "
+    }
+
+    private static func isCJK(_ character: Character) -> Bool {
+        character.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x3000...0x30FF, 0x3400...0x9FFF, 0xF900...0xFAFF,
+                 0xFF00...0xFFEF, 0x20000...0x2FA1F:
+                return true
+            default:
+                return false
+            }
+        }
     }
 }

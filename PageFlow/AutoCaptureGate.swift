@@ -3,6 +3,9 @@ import Foundation
 
 /// Runs on the video analysis queue. Timestamps must come from one monotonic clock.
 struct AutoCaptureGate {
+    private static let firstPageSettleTime: TimeInterval = 0.28
+    private static let nextPageSettleTime: TimeInterval = 0.36
+
     struct Observation {
         let timestamp: TimeInterval
         /// Vision coordinates, ordered top-left, top-right, bottom-right, bottom-left.
@@ -44,11 +47,11 @@ struct AutoCaptureGate {
               !observation.fingerprint.isEmpty,
               pageArea(observation.corners) >= 0.12 else {
             missingFrames += 1
-            previous = nil
-            stableSince = nil
-            stableFrames = 0
-            if capturedFingerprint != nil && missingFrames >= 2 {
-                sawTurn = true
+            if missingFrames >= 2 {
+                previous = nil
+                stableSince = nil
+                stableFrames = 0
+                if capturedFingerprint != nil { sawTurn = true }
             }
             return captureInProgress ? .capturing : .searching
         }
@@ -63,10 +66,10 @@ struct AutoCaptureGate {
         if let previous {
             let cornerMotion = maximumCornerMotion(previous.corners, current.corners)
             let imageMotion = fingerprintDistance(previous.fingerprint, current.fingerprint)
-            if cornerMotion > 0.018 || imageMotion > 0.045 || current.timestamp < previous.timestamp {
+            if cornerMotion > 0.03 || imageMotion > 0.075 || current.timestamp < previous.timestamp {
                 stableSince = current.timestamp
                 stableFrames = 1
-                if capturedFingerprint != nil && (cornerMotion > 0.035 || imageMotion > 0.055) {
+                if capturedFingerprint != nil && (cornerMotion > 0.045 || imageMotion > 0.095) {
                     sawTurn = true
                 }
             } else {
@@ -82,14 +85,15 @@ struct AutoCaptureGate {
 
         if let capturedFingerprint {
             let difference = fingerprintDistance(capturedFingerprint, current.fingerprint)
-            if difference > 0.06 { sawTurn = true }
-            if difference < 0.018 && stableFrames >= 3 { sawTurn = false }
-            if !sawTurn || difference < 0.028 { return .waitingForTurn }
+            if difference > 0.085 { sawTurn = true }
+            if difference < 0.025 && stableFrames >= 3 { sawTurn = false }
+            if !sawTurn || difference < 0.04 { return .waitingForTurn }
         }
 
         guard autoEnabled else { return .waitingForTurn }
         guard let stableSince,
-              current.timestamp - stableSince >= 0.45,
+              current.timestamp - stableSince >= (capturedFingerprint == nil
+                ? Self.firstPageSettleTime : Self.nextPageSettleTime),
               stableFrames >= 3 else {
             return .holdStill
         }
@@ -114,7 +118,7 @@ struct AutoCaptureGate {
             if let pendingFingerprint { capturedFingerprint = pendingFingerprint }
         }
         if let capturedFingerprint, let previous {
-            sawTurn = fingerprintDistance(capturedFingerprint, previous.fingerprint) > 0.028
+            sawTurn = sawTurn || fingerprintDistance(capturedFingerprint, previous.fingerprint) > 0.085
         }
         pendingFingerprint = nil
         captureInProgress = false

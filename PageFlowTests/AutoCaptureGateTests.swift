@@ -1,4 +1,5 @@
 import CoreGraphics
+import PDFKit
 import XCTest
 @testable import PageFlow
 
@@ -23,9 +24,9 @@ final class AutoCaptureGateTests: XCTestCase {
         let second = fingerprint(divisor: 11)
 
         XCTAssertEqual(gate.observe(frame(0, fingerprint: first), autoEnabled: true), .holdStill)
-        XCTAssertEqual(gate.observe(frame(0.15, fingerprint: first), autoEnabled: true), .holdStill)
-        XCTAssertEqual(gate.observe(frame(0.30, fingerprint: first), autoEnabled: true), .holdStill)
-        XCTAssertEqual(gate.observe(frame(0.50, fingerprint: first), autoEnabled: true), .captureNow)
+        XCTAssertEqual(gate.observe(frame(0.10, fingerprint: first), autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(0.20, fingerprint: first), autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(0.30, fingerprint: first), autoEnabled: true), .captureNow)
         gate.finishCapture(success: true)
 
         XCTAssertEqual(gate.observe(frame(0.65, fingerprint: first), autoEnabled: true), .waitingForTurn)
@@ -60,5 +61,110 @@ final class AutoCaptureGateTests: XCTestCase {
         gate.finishCapture(success: true)
 
         XCTAssertEqual(gate.observe(frame(0.6, fingerprint: image), autoEnabled: true), .waitingForTurn)
+    }
+
+    func testBriefDetectionLossAndSmallJitterDoNotDelayFirstPage() {
+        var gate = AutoCaptureGate()
+        let image = fingerprint(divisor: 7)
+        var brighter = image
+        for index in 0..<100 { brighter[index] += 32 }
+        let shifted = page.map { CGPoint(x: $0.x + 0.012, y: $0.y) }
+
+        XCTAssertEqual(gate.observe(frame(0, fingerprint: image), autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(0.10, fingerprint: brighter, corners: shifted),
+                                    autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(nil, autoEnabled: true), .searching)
+        XCTAssertEqual(gate.observe(frame(0.20, fingerprint: image), autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(0.30, fingerprint: brighter, corners: shifted),
+                                    autoEnabled: true), .captureNow)
+    }
+
+    func testExposureChangeDuringPhotoProcessingDoesNotScanPageAgain() {
+        var gate = AutoCaptureGate()
+        let image = fingerprint(divisor: 7)
+        var brighter = image
+        for index in 0..<100 { brighter[index] += 32 }
+
+        _ = gate.observe(frame(0, fingerprint: image), autoEnabled: true)
+        _ = gate.observe(frame(0.10, fingerprint: image), autoEnabled: true)
+        _ = gate.observe(frame(0.20, fingerprint: image), autoEnabled: true)
+        XCTAssertEqual(gate.observe(frame(0.30, fingerprint: image), autoEnabled: true), .captureNow)
+        XCTAssertEqual(gate.observe(frame(0.40, fingerprint: brighter), autoEnabled: true), .capturing)
+        gate.finishCapture(success: true)
+
+        XCTAssertEqual(gate.observe(frame(0.50, fingerprint: brighter), autoEnabled: true), .waitingForTurn)
+        XCTAssertEqual(gate.observe(frame(0.60, fingerprint: brighter), autoEnabled: true), .waitingForTurn)
+        XCTAssertEqual(gate.observe(frame(0.80, fingerprint: brighter), autoEnabled: true), .waitingForTurn)
+    }
+}
+
+final class OCRParagraphFormatterTests: XCTestCase {
+    private func line(_ text: String, x: CGFloat = 0.1, y: CGFloat,
+                      width: CGFloat = 0.8) -> OCRTextLine {
+        OCRTextLine(text: text, box: CGRect(x: x, y: y, width: width, height: 0.03))
+    }
+
+    func testChineseLinesJoinAndIndentedLineStartsParagraph() {
+        let lines = [
+            line("这是第一段的", y: 0.80),
+            line("第二行。", y: 0.76, width: 0.75),
+            line("这是第二段的", x: 0.14, y: 0.72, width: 0.76),
+            line("内容。", y: 0.68)
+        ]
+
+        XCTAssertEqual(
+            OCRParagraphFormatter.format(lines),
+            "这是第一段的第二行。\n\n这是第二段的内容。"
+        )
+    }
+
+    func testShortLineAndWideGapStartParagraphs() {
+        let lines = [
+            line("第一行", y: 0.80),
+            line("第一段末尾。", y: 0.76, width: 0.50),
+            line("第二段开头", y: 0.72),
+            line("第三段", y: 0.55)
+        ]
+
+        XCTAssertEqual(
+            OCRParagraphFormatter.format(lines),
+            "第一行第一段末尾。\n\n第二段开头\n\n第三段"
+        )
+    }
+
+    func testEnglishLinesAreSortedAndSeparatedBySpaces() {
+        let lines = [
+            line("a sample.", y: 0.76),
+            line("This is", y: 0.80),
+            line("  ", y: 0.72)
+        ]
+
+        XCTAssertEqual(OCRParagraphFormatter.format(lines), "This is a sample.")
+    }
+}
+
+final class TextPDFExporterTests: XCTestCase {
+    func testTextPDFContainsSelectableParagraphsAcrossPages() throws {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PageFlow-text-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let paragraph = "这是一段用于验证纯文字导出的正文。"
+        let text = Array(repeating: paragraph, count: 180).joined(separator: "\n\n")
+
+        try PDFExporter.renderText(text, paper: .a5, to: destination)
+
+        let document = try XCTUnwrap(PDFDocument(url: destination))
+        XCTAssertGreaterThan(document.pageCount, 1)
+        XCTAssertTrue(document.string?.contains(paragraph) == true)
+    }
+}
+
+final class ScanDocumentCompatibilityTests: XCTestCase {
+    func testExistingDocumentWithoutWatermarkSettingStillDecodes() throws {
+        let oldIndex = #"{"id":"00000000-0000-0000-0000-000000000001","title":"旧扫描","createdAt":0,"pages":[]}"#
+        let document = try JSONDecoder().decode(ScanDocument.self, from: Data(oldIndex.utf8))
+
+        XCTAssertEqual(document.title, "旧扫描")
+        XCTAssertNil(document.watermarkText)
     }
 }

@@ -325,7 +325,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             gate.reset()
             lastAnalyzedTime = -.infinity
         }
-        guard timestamp - lastAnalyzedTime >= 0.12 else { return }
+        guard timestamp - lastAnalyzedTime >= 0.10 else { return }
         lastAnalyzedTime = timestamp
 
         let request = VNDetectRectanglesRequest()
