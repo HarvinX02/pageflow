@@ -286,21 +286,18 @@ final class ScannerFrameOrientationTests: XCTestCase {
     func testVisionPointsMapToRawCaptureCoordinatesForEveryOrientation() {
         let point = CGPoint(x: 0.20, y: 0.70)
 
-        XCTAssertEqual(
-            ScannerFrameOrientation.portrait.captureDevicePoint(fromVisionPoint: point),
-            CGPoint(x: 0.30, y: 0.80)
-        )
-        XCTAssertEqual(
-            ScannerFrameOrientation.portraitUpsideDown.captureDevicePoint(fromVisionPoint: point),
-            CGPoint(x: 0.70, y: 0.20)
-        )
-        XCTAssertEqual(
-            ScannerFrameOrientation.landscapeLeft.captureDevicePoint(fromVisionPoint: point),
-            CGPoint(x: 0.20, y: 0.30)
-        )
-        XCTAssertEqual(
-            ScannerFrameOrientation.landscapeRight.captureDevicePoint(fromVisionPoint: point),
-            CGPoint(x: 0.80, y: 0.70)
-        )
+        assertPoint(ScannerFrameOrientation.portrait.captureDevicePoint(fromVisionPoint: point),
+                    equals: CGPoint(x: 0.30, y: 0.80))
+        assertPoint(ScannerFrameOrientation.portraitUpsideDown.captureDevicePoint(fromVisionPoint: point),
+                    equals: CGPoint(x: 0.70, y: 0.20))
+        assertPoint(ScannerFrameOrientation.landscapeLeft.captureDevicePoint(fromVisionPoint: point),
+                    equals: CGPoint(x: 0.20, y: 0.30))
+        assertPoint(ScannerFrameOrientation.landscapeRight.captureDevicePoint(fromVisionPoint: point),
+                    equals: CGPoint(x: 0.80, y: 0.70))
+    }
+
+    private func assertPoint(_ actual: CGPoint, equals expected: CGPoint) {
+        XCTAssertEqual(actual.x, expected.x, accuracy: 0.000_001)
+        XCTAssertEqual(actual.y, expected.y, accuracy: 0.000_001)
     }
 }
