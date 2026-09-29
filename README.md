@@ -2,6 +2,8 @@
 
 这是独立的 SwiftUI iOS 工程，首屏直接显示后置摄像头取景。AVFoundation 连续分析画面；检测到页面稳定约 0.3 秒后自动采集高清图，翻页并识别出新内容后继续采集，不需要逐页按快门。
 
+当前实现方法、四项扫描问题的处理边界与后续迭代流程见 [实现方法与迭代计划](IMPLEMENTATION_AND_ITERATION.md)。
+
 ## 只有 Windows：云端编译与安装
 
 需要 GitHub 账号、Apple Account、一部 iOS 17 或更新系统的 iPhone。个人测试无需自己拥有 Mac，也无需付费 Apple Developer Program；GitHub 私有仓库的 macOS Actions 使用量受账号额度与计费规则限制。
@@ -43,7 +45,7 @@ git push -u origin main
 
 ## 使用 Mac 的备用方式
 
-在 Mac 上用 Xcode 16 或更新版本打开 `PageFlow.xcodeproj`，为 `PageFlow` target 选择 Apple Developer Team 和 iPhone，然后运行。项目不依赖第三方 iOS 库。
+在 Mac 上用兼容当前 iOS SDK 的 Xcode 打开 `PageFlow.xcodeproj`，为 `PageFlow` target 选择 Apple Developer Team 和 iPhone，然后运行。当前 TestFlight 工作流使用 Xcode 26 / iOS 26 SDK；项目不依赖第三方 iOS 库。
 
 ## 扫描流程
 
