@@ -53,6 +53,20 @@ struct ContentView: View {
     }
 
     var body: some View {
+        presentedScanner
+            .confirmationDialog("完成扫描", isPresented: $showingFinishOptions, titleVisibility: .visible) {
+                Button("预览纯文字 PDF · A4") { finishScanAndPreview(.a4) }
+                Button("预览纯文字 PDF · A5") { finishScanAndPreview(.a5) }
+                Button("导出文字 · TXT") { exportText() }
+            }
+            .alert("操作未完成", isPresented: isShowingError) {
+                Button("好", role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "")
+            }
+    }
+
+    private var scannerLayout: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
@@ -71,6 +85,10 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var lifecycleScanner: some View {
+        scannerLayout
         .onAppear {
             if let lastError = library.lastError { errorMessage = lastError }
             scanner.scansSpread = (scanMode == .spread)
@@ -86,6 +104,10 @@ struct ContentView: View {
         .onChange(of: isPreparingPreview) { _, _ in updateCameraRunning() }
         .onChange(of: pdfPreview?.id) { _, _ in updateCameraRunning() }
         .onChange(of: scanMode) { _, mode in scanner.scansSpread = (mode == .spread) }
+    }
+
+    private var observedScanner: some View {
+        lifecycleScanner
         .onChange(of: library.documents) { _, _ in preparePDFPreviewIfReady() }
         .onChange(of: library.ocrRevision) { _, _ in preparePDFPreviewIfReady() }
         .onChange(of: library.lastError) { _, message in
@@ -98,6 +120,10 @@ struct ContentView: View {
             scanner.storageBusy = count >= 2
             preparePDFPreviewIfReady()
         }
+    }
+
+    private var presentedScanner: some View {
+        observedScanner
         .sheet(isPresented: $showingLibrary) {
             DocumentLibraryView()
                 .environmentObject(library)
@@ -112,28 +138,26 @@ struct ContentView: View {
             ShareSheet(url: item.url)
         }
         .sheet(item: $pdfPreview, onDismiss: {
-            let activeURL = pdfPreview?.url
-            for url in previewFiles where url != activeURL {
-                try? FileManager.default.removeItem(at: url)
-            }
-            previewFiles = activeURL.map { Set([$0]) } ?? []
+            cleanDismissedPreviews()
         }) { item in
             PDFPreviewSheet(item: item)
                 .preferredColorScheme(.light)
         }
-        .confirmationDialog("完成扫描", isPresented: $showingFinishOptions, titleVisibility: .visible) {
-            Button("预览纯文字 PDF · A4") { finishScanAndPreview(.a4) }
-            Button("预览纯文字 PDF · A5") { finishScanAndPreview(.a5) }
-            Button("导出文字 · TXT") { exportText() }
-        }
-        .alert("操作未完成", isPresented: Binding(
+    }
+
+    private var isShowingError: Binding<Bool> {
+        Binding(
             get: { errorMessage != nil },
             set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("好", role: .cancel) { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "")
+        )
+    }
+
+    private func cleanDismissedPreviews() {
+        let activeURL = pdfPreview?.url
+        for url in previewFiles where url != activeURL {
+            try? FileManager.default.removeItem(at: url)
         }
+        previewFiles = activeURL.map { Set([$0]) } ?? []
     }
 
     private var header: some View {
