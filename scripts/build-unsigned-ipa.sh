@@ -16,10 +16,12 @@ command -v ditto >/dev/null || { printf 'ditto is required.\n' >&2; exit 1; }
 
 mkdir -p -- "$output_dir"
 output_dir="$(cd -- "$output_dir" && pwd -P)"
+build_log="$output_dir/xcodebuild.log"
 temp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 work_dir="$(mktemp -d "$temp_base/pageflow-unsigned.XXXXXX")"
 trap 'rm -rf -- "$work_dir"' EXIT
 
+set +e
 xcodebuild \
   -project "$project_file" \
   -scheme PageFlow \
@@ -30,7 +32,14 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY= \
-  build
+  build 2>&1 | tee "$build_log"
+build_status=${PIPESTATUS[0]}
+set -e
+
+if (( build_status != 0 )); then
+  printf 'Xcode build failed with exit code %s. Full log: %s\n' "$build_status" "$build_log" >&2
+  exit "$build_status"
+fi
 
 products_dir="$work_dir/DerivedData/Build/Products/Release-iphoneos"
 shopt -s nullglob

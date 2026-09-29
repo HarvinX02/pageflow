@@ -21,7 +21,17 @@ jobs:
         shell: bash
         run: bash scripts/build-unsigned-ipa.sh "$RUNNER_TEMP/unsigned-ipa"
 
+      - name: Upload Xcode build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PageFlow-xcodebuild-log
+          path: ${{ runner.temp }}/unsigned-ipa/xcodebuild.log
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload unsigned IPA
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: PageFlow-unsigned-iphoneos
