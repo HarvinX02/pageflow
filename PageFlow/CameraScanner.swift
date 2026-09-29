@@ -282,9 +282,9 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         videoOutput.alwaysDiscardsLateVideoFrames = true
         let fullRange = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         let videoRange = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        if videoOutput.availableVideoPixelFormatTypes.contains(where: { $0.uint32Value == fullRange }) {
+        if videoOutput.availableVideoPixelFormatTypes.contains(where: { $0 == fullRange }) {
             videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: fullRange]
-        } else if videoOutput.availableVideoPixelFormatTypes.contains(where: { $0.uint32Value == videoRange }) {
+        } else if videoOutput.availableVideoPixelFormatTypes.contains(where: { $0 == videoRange }) {
             videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: videoRange]
         }
         videoOutput.setSampleBufferDelegate(self, queue: analysisQueue)
@@ -606,8 +606,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         fingerprint.reserveCapacity(columns * rows)
         for row in 0..<rows {
             for column in 0..<columns {
-                let u = CGFloat(column + 0.5) / CGFloat(columns) * 0.90 + 0.05
-                let v = CGFloat(row + 0.5) / CGFloat(rows) * 0.90 + 0.05
+                let u = (CGFloat(column) + 0.5) / CGFloat(columns) * 0.90 + 0.05
+                let v = (CGFloat(row) + 0.5) / CGFloat(rows) * 0.90 + 0.05
                 let top = blend(corners[0], corners[1], u)
                 let bottom = blend(corners[3], corners[2], u)
                 let point = blend(top, bottom, v)
