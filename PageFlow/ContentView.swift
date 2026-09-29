@@ -1,4 +1,5 @@
 import AVFoundation
+import PDFKit
 import SwiftUI
 import UIKit
 
@@ -15,6 +16,12 @@ private struct SharedFile: Identifiable {
     let url: URL
 }
 
+private struct PDFPreviewItem: Identifiable {
+    let id = UUID()
+    let url: URL
+    let paper: PDFPaper
+}
+
 struct ContentView: View {
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.scenePhase) private var scenePhase
@@ -22,12 +29,28 @@ struct ContentView: View {
     @State private var scanMode: ScanMode = .spread
     @State private var showingLibrary = false
     @State private var showingPages = false
-    @State private var showingExport = false
-    @State private var isExporting = false
+    @State private var showingFinishOptions = false
+    @State private var isPreparingPreview = false
+    @State private var requestedPreviewPaper: PDFPaper?
+    @State private var previewRequestID = UUID()
+    @State private var pdfPreview: PDFPreviewItem?
+    @State private var previewFiles = Set<URL>()
     @State private var sharedFile: SharedFile?
     @State private var errorMessage: String?
 
-    private var navigationLocked: Bool { scanner.isCapturing || isExporting }
+    private var navigationLocked: Bool { scanner.isCapturing || isPreparingPreview }
+
+    private var statusText: String {
+        if isPreparingPreview {
+            if library.pendingCaptureCount > 0 { return "正在保存扫描页" }
+            if library.pendingOCRCount > 0 { return "正在识别文字" }
+            return "正在生成 PDF"
+        }
+        if !scanner.autoEnabled && !scanner.permissionDenied {
+            return library.pendingCaptureCount > 0 ? "正在保存扫描页" : "扫描已暂停"
+        }
+        return scanner.statusText
+    }
 
     var body: some View {
         ZStack {
@@ -60,13 +83,20 @@ struct ContentView: View {
         .onChange(of: showingLibrary) { _, _ in updateCameraRunning() }
         .onChange(of: showingPages) { _, _ in updateCameraRunning() }
         .onChange(of: sharedFile?.id) { _, _ in updateCameraRunning() }
-        .onChange(of: isExporting) { _, _ in updateCameraRunning() }
+        .onChange(of: isPreparingPreview) { _, _ in updateCameraRunning() }
+        .onChange(of: pdfPreview?.id) { _, _ in updateCameraRunning() }
         .onChange(of: scanMode) { _, mode in scanner.scansSpread = (mode == .spread) }
+        .onChange(of: library.documents) { _, _ in preparePDFPreviewIfReady() }
+        .onChange(of: library.ocrRevision) { _, _ in preparePDFPreviewIfReady() }
         .onChange(of: library.lastError) { _, message in
-            if let message { errorMessage = message }
+            if let message {
+                if isPreparingPreview { cancelPreviewPreparation() }
+                errorMessage = message
+            }
         }
         .onChange(of: library.pendingCaptureCount) { _, count in
             scanner.storageBusy = count >= 2
+            preparePDFPreviewIfReady()
         }
         .sheet(isPresented: $showingLibrary) {
             DocumentLibraryView()
@@ -81,10 +111,20 @@ struct ContentView: View {
         .sheet(item: $sharedFile) { item in
             ShareSheet(url: item.url)
         }
-        .confirmationDialog("导出扫描", isPresented: $showingExport, titleVisibility: .visible) {
-            Button("纯文字 PDF · A4") { exportPDF(.a4, content: .text) }
-            Button("纯文字 PDF · A5") { exportPDF(.a5, content: .text) }
-            Button("文字 · TXT") { exportText() }
+        .sheet(item: $pdfPreview, onDismiss: {
+            let activeURL = pdfPreview?.url
+            for url in previewFiles where url != activeURL {
+                try? FileManager.default.removeItem(at: url)
+            }
+            previewFiles = activeURL.map { Set([$0]) } ?? []
+        }) { item in
+            PDFPreviewSheet(item: item)
+                .preferredColorScheme(.light)
+        }
+        .confirmationDialog("完成扫描", isPresented: $showingFinishOptions, titleVisibility: .visible) {
+            Button("预览纯文字 PDF · A4") { finishScanAndPreview(.a4) }
+            Button("预览纯文字 PDF · A5") { finishScanAndPreview(.a5) }
+            Button("导出文字 · TXT") { exportText() }
         }
         .alert("操作未完成", isPresented: Binding(
             get: { errorMessage != nil },
@@ -137,14 +177,15 @@ struct ContentView: View {
 
     private var statusBar: some View {
         HStack(spacing: 8) {
-            Image(systemName: scanner.isRunning ? "viewfinder" : "camera.fill")
+            Image(systemName: isPreparingPreview ? "doc.text" :
+                (scanner.autoEnabled ? "viewfinder" : "pause.circle"))
                 .font(.system(size: 14))
                 .foregroundStyle(Color(red: 0.44, green: 0.90, blue: 0.67))
-            Text(isExporting ? "正在生成 PDF" : scanner.statusText)
+            Text(statusText)
                 .font(.system(size: 13, weight: .medium))
                 .lineLimit(2)
             Spacer(minLength: 0)
-            if library.pendingCaptureCount > 0 || isExporting {
+            if library.pendingCaptureCount > 0 || isPreparingPreview {
                 ProgressView()
                     .tint(.white)
                     .scaleEffect(0.75)
@@ -171,12 +212,20 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityLabel("扫描方式")
-                .disabled(navigationLocked)
+                .disabled(navigationLocked || scanner.autoEnabled)
 
-                Toggle("自动", isOn: $scanner.autoEnabled)
-                    .font(.system(size: 13, weight: .medium))
-                    .tint(Color(red: 0.40, green: 0.79, blue: 0.57))
-                    .fixedSize(horizontal: true, vertical: false)
+                Button {
+                    scanner.autoEnabled.toggle()
+                } label: {
+                    Label(scanner.autoEnabled ? "暂停扫描" : "开始扫描",
+                          systemImage: scanner.autoEnabled ? "pause.fill" : "play.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(minWidth: 112, minHeight: 38)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(scanner.autoEnabled ? Color(red: 0.70, green: 0.38, blue: 0.24) :
+                    Color(red: 0.24, green: 0.55, blue: 0.39))
+                .disabled(navigationLocked || scanner.permissionDenied)
             }
 
             if !library.activePages.isEmpty {
@@ -195,16 +244,25 @@ struct ContentView: View {
                 Button { scanner.captureManually() } label: {
                     controlLabel("viewfinder", "补扫")
                 }
-                .disabled(!scanner.isRunning || scanner.storageBusy)
+                .disabled(!scanner.isRunning || !scanner.autoEnabled ||
+                          scanner.storageBusy || navigationLocked)
                 .accessibilityLabel("手动补扫")
 
                 Spacer()
 
-                Button { showingExport = true } label: {
-                    controlLabel("square.and.arrow.up", "导出")
+                Button {
+                    if isPreparingPreview {
+                        cancelPreviewPreparation()
+                    } else {
+                        scanner.autoEnabled = false
+                        showingFinishOptions = true
+                    }
+                } label: {
+                    controlLabel(isPreparingPreview ? "xmark" : "checkmark.circle",
+                                 isPreparingPreview ? "取消" : "完成")
                 }
-                .disabled(library.activePages.isEmpty || library.pendingCaptureCount > 0 || scanner.isCapturing || isExporting)
-                .accessibilityLabel("导出扫描")
+                .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing))
+                .accessibilityLabel(isPreparingPreview ? "取消 PDF 预览" : "完成扫描并预览 PDF")
             }
             .padding(.horizontal, 15)
         }
@@ -271,27 +329,64 @@ struct ContentView: View {
     }
 
     private func updateCameraRunning() {
-        if scenePhase == .active && !showingLibrary && !showingPages && sharedFile == nil && !isExporting {
+        if scenePhase == .active && !showingLibrary && !showingPages &&
+            sharedFile == nil && pdfPreview == nil && !isPreparingPreview {
             scanner.start()
         } else {
+            if scanner.autoEnabled { scanner.autoEnabled = false }
             scanner.stop()
         }
     }
 
-    private func exportPDF(_ paper: PDFPaper, content: PDFContent) {
+    private func finishScanAndPreview(_ paper: PDFPaper) {
         guard !scanner.isCapturing else {
-            errorMessage = "当前页面正在扫描，请稍后导出。"
+            errorMessage = "当前页面正在扫描，请稍后完成。"
             return
         }
-        isExporting = true
+        scanner.autoEnabled = false
         scanner.stop()
-        library.enqueuePDFExport(paper: paper, content: content) { result in
-            isExporting = false
-            switch result {
-            case .success(let url): sharedFile = SharedFile(url: url)
-            case .failure(let error): errorMessage = "导出 PDF 失败：\(error.localizedDescription)"
-            }
+        previewRequestID = UUID()
+        requestedPreviewPaper = paper
+        isPreparingPreview = true
+        preparePDFPreviewIfReady()
+    }
+
+    private func preparePDFPreviewIfReady() {
+        guard isPreparingPreview, let paper = requestedPreviewPaper else { return }
+        guard library.pendingCaptureCount == 0 else { return }
+        if library.failedOCRCount > 0 {
+            cancelPreviewPreparation()
+            errorMessage = "有页面识别失败，请在页面列表中重新识别后再预览。"
+            return
         }
+        guard library.pendingOCRCount == 0 else { return }
+
+        requestedPreviewPaper = nil
+        let requestID = previewRequestID
+        library.enqueuePDFExport(paper: paper, content: .text) { result in
+            guard requestID == previewRequestID else {
+                if case .success(let url) = result { try? FileManager.default.removeItem(at: url) }
+                return
+            }
+            switch result {
+            case .success(let url):
+                if let document = PDFDocument(url: url), document.pageCount > 0 {
+                    previewFiles.insert(url)
+                    pdfPreview = PDFPreviewItem(url: url, paper: paper)
+                } else {
+                    try? FileManager.default.removeItem(at: url)
+                    errorMessage = "生成的 PDF 无法预览，请重试。"
+                }
+            case .failure(let error): errorMessage = "生成 PDF 预览失败：\(error.localizedDescription)"
+            }
+            isPreparingPreview = false
+        }
+    }
+
+    private func cancelPreviewPreparation() {
+        previewRequestID = UUID()
+        requestedPreviewPaper = nil
+        isPreparingPreview = false
     }
 
     private func exportText() {
@@ -317,4 +412,51 @@ private struct ShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+private struct PDFPreviewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let item: PDFPreviewItem
+
+    var body: some View {
+        NavigationStack {
+            PDFPageView(url: item.url)
+                .navigationTitle("\(item.paper.rawValue) PDF 预览")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel("返回扫描")
+                    }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    ShareLink(item: item.url) {
+                        Label("导出 PDF", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.regularMaterial)
+                }
+        }
+    }
+}
+
+private struct PDFPageView: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.backgroundColor = .secondarySystemBackground
+        view.document = PDFDocument(url: url)
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {}
 }

@@ -41,6 +41,14 @@ struct AutoCaptureGate {
         self = AutoCaptureGate()
     }
 
+    mutating func pause() {
+        previous = nil
+        stableSince = nil
+        stableFrames = 0
+        missingFrames = 0
+        sawTurn = false
+    }
+
     mutating func observe(_ observation: Observation?, autoEnabled: Bool) -> Outcome {
         guard let observation,
               observation.corners.count == 4,

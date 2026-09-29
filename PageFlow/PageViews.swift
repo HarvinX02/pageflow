@@ -100,42 +100,61 @@ struct PageListView: View {
     @State private var errorMessage: String?
     @State private var showingWatermarkRemoval = false
     @State private var watermarkPhrase = ""
+    @State private var selectingPages = false
+    @State private var selectedPageIDs = Set<UUID>()
+    @State private var showingDeleteConfirmation = false
+    @State private var editMode: EditMode = .inactive
+
+    private var allPagesSelected: Bool {
+        !library.activePages.isEmpty && library.activePages.allSatisfy {
+            selectedPageIDs.contains($0.id)
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 ForEach(library.activePages) { page in
-                    NavigationLink {
-                        PageDetailView(pageID: page.id)
-                    } label: {
-                        HStack(spacing: 14) {
-                            PageThumbnail(page: page, size: CGSize(width: 62, height: 78))
-                                .environmentObject(library)
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("第 \((library.activePages.firstIndex(of: page) ?? 0) + 1) 页")
-                                    .font(.system(size: 15, weight: .semibold))
-                                Text(page.capturedAt.formatted(date: .omitted, time: .shortened))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                Text(page.recognizedText == nil ? "识别中" : "文字已识别")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(page.recognizedText == nil ? .orange : .green)
+                    if selectingPages {
+                        Button {
+                            if selectedPageIDs.contains(page.id) {
+                                selectedPageIDs.remove(page.id)
+                            } else {
+                                selectedPageIDs.insert(page.id)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: selectedPageIDs.contains(page.id)
+                                      ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(selectedPageIDs.contains(page.id)
+                                                     ? Color.accentColor : Color.secondary)
+                                pageRow(for: page)
                             }
                         }
-                        .padding(.vertical, 4)
+                        .buttonStyle(.plain)
+                        .deleteDisabled(true)
+                        .accessibilityLabel("第 \((library.activePages.firstIndex(of: page) ?? 0) + 1) 页，\(selectedPageIDs.contains(page.id) ? "已选择" : "未选择")")
+                    } else {
+                        NavigationLink {
+                            PageDetailView(pageID: page.id)
+                        } label: {
+                            pageRow(for: page)
+                        }
                     }
                 }
                 .onDelete { offsets in
-                    for index in offsets.sorted(by: >) {
-                        do { try library.removePage(library.activePages[index].id) }
-                        catch { errorMessage = error.localizedDescription }
-                    }
+                    guard !selectingPages else { return }
+                    do { try library.removePages(Set(offsets.map { library.activePages[$0].id })) }
+                    catch { errorMessage = error.localizedDescription }
                 }
                 .onMove { source, destination in
+                    guard !selectingPages else { return }
                     do { try library.movePages(fromOffsets: source, toOffset: destination) }
                     catch { errorMessage = error.localizedDescription }
                 }
             }
+            .environment(\.editMode, $editMode)
             .overlay {
                 if library.activePages.isEmpty {
                     ContentUnavailableView("暂无扫描页", systemImage: "doc.viewfinder")
@@ -145,25 +164,76 @@ struct PageListView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("完成") { dismiss() }
+                    Button(selectingPages ? "取消" : "完成") {
+                        if selectingPages { endSelection() }
+                        else if editMode == .active { editMode = .inactive }
+                        else { dismiss() }
+                    }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Menu {
-                        Button("批量去除水印文字", systemImage: "minus.circle") {
-                            watermarkPhrase = library.activeDocument?.watermarkText ?? ""
-                            showingWatermarkRemoval = true
-                        }
-                        if library.activeDocument?.watermarkText != nil {
-                            Button("停止水印过滤", systemImage: "xmark.circle") {
-                                library.clearWatermarkText()
+                    if selectingPages {
+                        Button(allPagesSelected ? "取消全选" : "全选") {
+                            if allPagesSelected {
+                                selectedPageIDs.removeAll()
+                            } else {
+                                selectedPageIDs = Set(library.activePages.map(\.id))
                             }
                         }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
+                        .disabled(library.activePages.isEmpty)
+                    } else {
+                        Menu {
+                            Button("批量去除水印文字", systemImage: "minus.circle") {
+                                watermarkPhrase = library.activeDocument?.watermarkText ?? ""
+                                showingWatermarkRemoval = true
+                            }
+                            if library.activeDocument?.watermarkText != nil {
+                                Button("停止水印过滤", systemImage: "xmark.circle") {
+                                    library.clearWatermarkText()
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("扫描文字操作")
+                        Button("选择") {
+                            editMode = .inactive
+                            selectingPages = true
+                        }
+                            .disabled(library.activePages.isEmpty)
+                        Button {
+                            editMode = editMode == .active ? .inactive : .active
+                        } label: {
+                            Image(systemName: "arrow.up.arrow.down")
+                        }
+                        .accessibilityLabel(editMode == .active ? "结束排序" : "排序页面")
+                        .tint(editMode == .active ? .green : .primary)
+                        .disabled(library.activePages.isEmpty)
                     }
-                    .accessibilityLabel("扫描文字操作")
-                    EditButton()
                 }
+                ToolbarItem(placement: .bottomBar) {
+                    if selectingPages {
+                        Button(role: .destructive) {
+                            showingDeleteConfirmation = true
+                        } label: {
+                            Label("删除 \(selectedPageIDs.count) 页", systemImage: "trash")
+                        }
+                        .disabled(selectedPageIDs.isEmpty)
+                    }
+                }
+            }
+            .confirmationDialog("删除所选的 \(selectedPageIDs.count) 页？",
+                                isPresented: $showingDeleteConfirmation) {
+                Button("删除 \(selectedPageIDs.count) 页", role: .destructive) {
+                    do {
+                        try library.removePages(selectedPageIDs)
+                        endSelection()
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("删除后无法恢复。")
             }
             .alert("批量去除水印文字", isPresented: $showingWatermarkRemoval) {
                 TextField("输入水印文字", text: $watermarkPhrase)
@@ -178,7 +248,36 @@ struct PageListView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+            .onChange(of: library.activeDocumentID) { _, _ in endSelection() }
+            .onChange(of: library.activePages.map(\.id)) { _, pageIDs in
+                selectedPageIDs.formIntersection(Set(pageIDs))
+            }
         }
+    }
+
+    private func endSelection() {
+        selectingPages = false
+        editMode = .inactive
+        selectedPageIDs.removeAll()
+        showingDeleteConfirmation = false
+    }
+
+    private func pageRow(for page: ScanPage) -> some View {
+        HStack(spacing: 14) {
+            PageThumbnail(page: page, size: CGSize(width: 62, height: 78))
+                .environmentObject(library)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("第 \((library.activePages.firstIndex(of: page) ?? 0) + 1) 页")
+                    .font(.system(size: 15, weight: .semibold))
+                Text(page.capturedAt.formatted(date: .omitted, time: .shortened))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Text(page.recognizedText == nil ? "识别中" : "文字已识别")
+                    .font(.system(size: 11))
+                    .foregroundStyle(page.recognizedText == nil ? .orange : .green)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

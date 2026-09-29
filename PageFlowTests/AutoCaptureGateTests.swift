@@ -96,6 +96,26 @@ final class AutoCaptureGateTests: XCTestCase {
         XCTAssertEqual(gate.observe(frame(0.60, fingerprint: brighter), autoEnabled: true), .waitingForTurn)
         XCTAssertEqual(gate.observe(frame(0.80, fingerprint: brighter), autoEnabled: true), .waitingForTurn)
     }
+
+    func testResumeRequiresFreshStableWindowAndKeepsLastPageFingerprint() {
+        var gate = AutoCaptureGate()
+        let first = fingerprint(divisor: 7)
+        let second = fingerprint(divisor: 11)
+
+        _ = gate.observe(frame(0, fingerprint: first), autoEnabled: true)
+        _ = gate.observe(frame(0.10, fingerprint: first), autoEnabled: true)
+        gate.pause()
+        XCTAssertEqual(gate.observe(frame(10, fingerprint: first), autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(10.10, fingerprint: first), autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(10.30, fingerprint: first), autoEnabled: true), .captureNow)
+        gate.finishCapture(success: true)
+
+        gate.pause()
+        XCTAssertEqual(gate.observe(frame(20, fingerprint: first), autoEnabled: true), .waitingForTurn)
+        XCTAssertEqual(gate.observe(frame(20.10, fingerprint: second), autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(20.50, fingerprint: second), autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(20.60, fingerprint: second), autoEnabled: true), .captureNow)
+    }
 }
 
 final class OCRParagraphFormatterTests: XCTestCase {
@@ -166,5 +186,84 @@ final class ScanDocumentCompatibilityTests: XCTestCase {
 
         XCTAssertEqual(document.title, "旧扫描")
         XCTAssertNil(document.watermarkText)
+    }
+}
+
+final class ScanLibraryBatchDeleteTests: XCTestCase {
+    private struct TestIndex: Codable {
+        let documents: [ScanDocument]
+        let activeDocumentID: UUID?
+    }
+
+    func testBatchDeletionPersistsOnlySelectedPages() async throws {
+        let baseURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PageFlow-delete-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: baseURL) }
+        let rootURL = baseURL.appendingPathComponent("PageFlow", isDirectory: true)
+        let pagesURL = rootURL.appendingPathComponent("Pages", isDirectory: true)
+        let indexURL = rootURL.appendingPathComponent("library.json")
+        try FileManager.default.createDirectory(at: pagesURL, withIntermediateDirectories: true)
+
+        let pages = (1...3).map { number in
+            ScanPage(id: UUID(), capturedAt: Date(),
+                     imageFileName: "page-\(number).jpg", recognizedText: "Page \(number)")
+        }
+        let document = ScanDocument(id: UUID(), title: "Batch delete", createdAt: Date(),
+                                    pages: pages, watermarkText: nil)
+        try JSONEncoder().encode(TestIndex(documents: [document], activeDocumentID: document.id))
+            .write(to: indexURL, options: .atomic)
+        for page in pages {
+            try Data([1]).write(to: pagesURL.appendingPathComponent(page.imageFileName))
+            let thumbnail = (page.imageFileName as NSString).deletingPathExtension + "-thumb.jpg"
+            try Data([1]).write(to: pagesURL.appendingPathComponent(thumbnail))
+        }
+
+        let library = await MainActor.run { ScanLibrary(baseURL: baseURL) }
+        let selected = Set([pages[0].id, pages[2].id])
+        try await MainActor.run { try library.removePages(selected) }
+        let remaining = await MainActor.run { library.activePages.map(\.id) }
+        XCTAssertEqual(remaining, [pages[1].id])
+
+        do {
+            try await MainActor.run { try library.removePages([pages[1].id, UUID()]) }
+            XCTFail("A stale selection must not partially delete valid pages")
+        } catch ScanLibraryError.invalidPageSelection {
+            // Expected: all selected IDs must still belong to the active document.
+        }
+
+        let deadline = Date().addingTimeInterval(5)
+        var persisted: TestIndex?
+        repeat {
+            persisted = try? JSONDecoder().decode(TestIndex.self, from: Data(contentsOf: indexURL))
+            let selectedFilesRemoved = selected.allSatisfy { id in
+                guard let page = pages.first(where: { $0.id == id }) else { return false }
+                let thumbnail = (page.imageFileName as NSString).deletingPathExtension + "-thumb.jpg"
+                return !FileManager.default.fileExists(
+                    atPath: pagesURL.appendingPathComponent(page.imageFileName).path
+                ) && !FileManager.default.fileExists(
+                    atPath: pagesURL.appendingPathComponent(thumbnail).path
+                )
+            }
+            if persisted?.documents.first?.pages.map(\.id) == [pages[1].id]
+                && selectedFilesRemoved { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        } while Date() < deadline
+
+        XCTAssertEqual(persisted?.documents.first?.pages.map(\.id), [pages[1].id])
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: pagesURL.appendingPathComponent(pages[1].imageFileName).path
+        ))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: pagesURL.appendingPathComponent("page-2-thumb.jpg").path
+        ))
+        for page in [pages[0], pages[2]] {
+            let thumbnail = (page.imageFileName as NSString).deletingPathExtension + "-thumb.jpg"
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: pagesURL.appendingPathComponent(page.imageFileName).path
+            ))
+            XCTAssertFalse(FileManager.default.fileExists(
+                atPath: pagesURL.appendingPathComponent(thumbnail).path
+            ))
+        }
     }
 }

@@ -13,7 +13,7 @@ public final class CameraScanner: ObservableObject {
     @Published public private(set) var isRunning = false
     @Published public private(set) var isCapturing = false
     @Published public private(set) var pageOutline: [CGPoint]?
-    @Published public var autoEnabled = true {
+    @Published public var autoEnabled = false {
         didSet { pipeline.setAutoEnabled(autoEnabled) }
     }
     @Published public var storageBusy = false {
@@ -148,7 +148,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
 
     // Mutated only on analysisQueue.
     private var gate = AutoCaptureGate()
-    private var autoEnabled = true
+    private var autoEnabled = false
     private var storageBusy = false
     private var scansSpread = true
     private var activeToken: UUID?
@@ -183,7 +183,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 emit(.running(session.isRunning))
                 if session.isRunning {
                     analysisQueue.async { [self] in
-                        emit(.status(storageBusy ? "正在保存扫描页" : "将书页放入取景框"))
+                        emit(.status(storageBusy ? "正在保存扫描页" :
+                            (autoEnabled ? "将书页放入取景框" : "扫描已暂停")))
                     }
                 }
             } catch {
@@ -213,8 +214,13 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
     func setAutoEnabled(_ enabled: Bool) {
         analysisQueue.async { [self] in
             autoEnabled = enabled
+            if !enabled {
+                gate.pause()
+                lastOutcome = nil
+                emit(.outline(nil))
+            }
             emit(.status(storageBusy ? "正在保存扫描页" :
-                (enabled ? "将书页放入取景框" : "自动扫描已暂停")))
+                (enabled ? "将书页放入取景框" : "扫描已暂停")))
         }
     }
 
@@ -318,6 +324,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         from connection: AVCaptureConnection
     ) {
         guard let token = activeToken else { return }
+        guard autoEnabled else { return }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let timestamp = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
         guard timestamp.isFinite else { return }
@@ -398,7 +405,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 switch outcome {
                 case .searching: message = "将书页放入取景框"
                 case .holdStill: message = "保持书页稳定"
-                case .waitingForTurn: message = autoEnabled ? "已扫描，翻页继续" : "自动扫描已暂停"
+                case .waitingForTurn: message = autoEnabled ? "已扫描，翻页继续" : "扫描已暂停"
                 case .capturing, .captureNow: message = "正在扫描"
                 }
             }

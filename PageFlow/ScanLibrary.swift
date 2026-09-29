@@ -43,6 +43,7 @@ enum ScanLibraryError: LocalizedError {
     case invalidImage
     case missingImage
     case invalidPageOrder
+    case invalidPageSelection
     case ocrInProgress
     case ocrFailed
     case emptyRecognizedText
@@ -59,6 +60,7 @@ enum ScanLibraryError: LocalizedError {
         case .invalidImage: "无法保存这张扫描图像。"
         case .missingImage: "扫描原图不存在，无法导出 PDF。"
         case .invalidPageOrder: "无法调整扫描页顺序。"
+        case .invalidPageSelection: "所选扫描页已变化，请重新选择。"
         case .ocrInProgress: "文字识别尚未完成，请稍后再导出。"
         case .ocrFailed: "有页面未能完成文字识别，请重新扫描该页。"
         case .emptyRecognizedText: "没有识别到可导出的文字，请检查扫描页。"
@@ -77,6 +79,7 @@ final class ScanLibrary: ObservableObject {
     @Published private(set) var activeDocumentID: UUID?
     @Published private(set) var lastError: String?
     @Published private(set) var pendingCaptureCount = 0
+    @Published private(set) var ocrRevision = 0
 
     var activeDocument: ScanDocument? {
         documents.first { $0.id == activeDocumentID }
@@ -88,6 +91,11 @@ final class ScanLibrary: ObservableObject {
         activePages.filter { $0.recognizedText == nil }.count
     }
 
+    var failedOCRCount: Int {
+        let activePageIDs = Set(activePages.map(\.id))
+        return failedOCRPageIDs.intersection(activePageIDs).count
+    }
+
     private let rootURL: URL
     private let pagesURL: URL
     private let indexURL: URL
@@ -97,8 +105,8 @@ final class ScanLibrary: ObservableObject {
     private let persistenceLocked: Bool
     private var failedOCRPageIDs = Set<UUID>()
 
-    init() {
-        let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    init(baseURL: URL? = nil) {
+        let baseURL = baseURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         rootURL = baseURL.appendingPathComponent("PageFlow", isDirectory: true)
         pagesURL = rootURL.appendingPathComponent("Pages", isDirectory: true)
         indexURL = rootURL.appendingPathComponent("library.json")
@@ -276,12 +284,22 @@ final class ScanLibrary: ObservableObject {
     }
 
     func removePage(_ pageID: UUID) throws {
-        guard let documentIndex = activeIndex,
-              let pageIndex = documents[documentIndex].pages.firstIndex(where: { $0.id == pageID })
-        else { return }
-        let page = documents[documentIndex].pages.remove(at: pageIndex)
-        failedOCRPageIDs.remove(pageID)
-        queueIndexSave(removingAfterWrite: [imageURL(for: page), thumbnailURL(for: page)])
+        try removePages([pageID])
+    }
+
+    func removePages(_ pageIDs: Set<UUID>) throws {
+        guard !persistenceLocked else { throw ScanLibraryError.libraryUnavailable }
+        guard let documentIndex = activeIndex else { throw ScanLibraryError.noActiveDocument }
+        guard !pageIDs.isEmpty else { return }
+
+        let pages = documents[documentIndex].pages
+        let removed = pages.filter { pageIDs.contains($0.id) }
+        guard removed.count == pageIDs.count else { throw ScanLibraryError.invalidPageSelection }
+
+        documents[documentIndex].pages.removeAll { pageIDs.contains($0.id) }
+        failedOCRPageIDs.subtract(pageIDs)
+        let files = removed.flatMap { [imageURL(for: $0), thumbnailURL(for: $0)] }
+        queueIndexSave(removingAfterWrite: files)
     }
 
     func updateRecognizedText(_ text: String, for pageID: UUID) {
@@ -554,6 +572,7 @@ final class ScanLibrary: ObservableObject {
             failedOCRPageIDs.insert(pageID)
             lastError = "第 \(pageIndex + 1) 页文字识别失败：\(message)"
         }
+        ocrRevision &+= 1
     }
 
     private static func cleanedText(_ text: String, removing watermark: String?) -> String {
