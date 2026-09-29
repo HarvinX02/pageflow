@@ -4,6 +4,7 @@ import SwiftUI
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     let outline: [CGPoint]?
+    let orientation: ScannerFrameOrientation
 
     func makeUIView(context: Context) -> CameraPreviewView {
         let view = CameraPreviewView()
@@ -13,7 +14,7 @@ struct CameraPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: CameraPreviewView, context: Context) {
-        uiView.updateOutline(outline)
+        uiView.updateOutline(outline, orientation: orientation)
     }
 }
 
@@ -26,6 +27,7 @@ final class CameraPreviewView: UIView {
 
     private let outlineLayer = CAShapeLayer()
     private var outline: [CGPoint]?
+    private var frameOrientation = ScannerFrameOrientation.portrait
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -47,16 +49,28 @@ final class CameraPreviewView: UIView {
         drawOutline()
     }
 
-    func updateOutline(_ points: [CGPoint]?) {
+    func updateOutline(_ points: [CGPoint]?, orientation: ScannerFrameOrientation) {
         configureOrientation()
+        frameOrientation = orientation
         outline = points
         drawOutline()
     }
 
     private func configureOrientation() {
         guard let connection = previewLayer.connection,
-              connection.isVideoRotationAngleSupported(90) else { return }
-        connection.videoRotationAngle = 90
+              connection.isVideoRotationAngleSupported(interfaceRotationAngle) else { return }
+        connection.videoRotationAngle = interfaceRotationAngle
+    }
+
+    private var interfaceRotationAngle: CGFloat {
+        guard let interfaceOrientation = window?.windowScene?.interfaceOrientation else { return 90 }
+        switch interfaceOrientation {
+        case .portrait: return 90
+        case .portraitUpsideDown: return 270
+        case .landscapeLeft: return 180
+        case .landscapeRight: return 0
+        default: return 90
+        }
     }
 
     private func drawOutline() {
@@ -65,9 +79,10 @@ final class CameraPreviewView: UIView {
             return
         }
 
-        // Vision analyzes a .right-rotated frame; capture-device points use the raw image.
         let vertices = outline.map {
-            previewLayer.layerPointConverted(fromCaptureDevicePoint: CGPoint(x: 1 - $0.y, y: 1 - $0.x))
+            previewLayer.layerPointConverted(
+                fromCaptureDevicePoint: frameOrientation.captureDevicePoint(fromVisionPoint: $0)
+            )
         }
         let path = UIBezierPath()
         path.move(to: vertices[0])

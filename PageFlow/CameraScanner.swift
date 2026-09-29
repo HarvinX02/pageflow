@@ -1,8 +1,66 @@
 import AVFoundation
 import Combine
 import CoreImage
+import ImageIO
 import UIKit
 import Vision
+
+enum ScannerFrameOrientation: Equatable {
+    case portrait
+    case portraitUpsideDown
+    case landscapeLeft
+    case landscapeRight
+
+    init?(deviceOrientation: UIDeviceOrientation) {
+        switch deviceOrientation {
+        case .portrait: self = .portrait
+        case .portraitUpsideDown: self = .portraitUpsideDown
+        case .landscapeLeft: self = .landscapeLeft
+        case .landscapeRight: self = .landscapeRight
+        default: return nil
+        }
+    }
+
+    var visionOrientation: CGImagePropertyOrientation {
+        switch self {
+        case .portrait: return .right
+        case .portraitUpsideDown: return .left
+        case .landscapeLeft: return .up
+        case .landscapeRight: return .down
+        }
+    }
+
+    var photoRotationAngle: CGFloat {
+        switch self {
+        case .portrait: return 90
+        case .portraitUpsideDown: return 270
+        case .landscapeLeft: return 0
+        case .landscapeRight: return 180
+        }
+    }
+
+    func captureDevicePoint(fromVisionPoint point: CGPoint) -> CGPoint {
+        switch self {
+        case .portrait:
+            return CGPoint(x: 1 - point.y, y: 1 - point.x)
+        case .portraitUpsideDown:
+            return CGPoint(x: point.y, y: point.x)
+        case .landscapeLeft:
+            return CGPoint(x: point.x, y: 1 - point.y)
+        case .landscapeRight:
+            return CGPoint(x: 1 - point.x, y: point.y)
+        }
+    }
+
+    func orientedAspect(rawWidth: Int, rawHeight: Int) -> CGFloat {
+        switch self {
+        case .portrait, .portraitUpsideDown:
+            return CGFloat(rawHeight) / CGFloat(rawWidth)
+        case .landscapeLeft, .landscapeRight:
+            return CGFloat(rawWidth) / CGFloat(rawHeight)
+        }
+    }
+}
 
 @MainActor
 public final class CameraScanner: ObservableObject {
@@ -22,6 +80,7 @@ public final class CameraScanner: ObservableObject {
     @Published public var scansSpread = true {
         didSet { pipeline.setScansSpread(scansSpread) }
     }
+    @Published private(set) var frameOrientation = ScannerFrameOrientation.portrait
 
     /// Bool is true only after a two-page spread is confirmed in the captured photo.
     public var onCapture: ((UIImage, Bool) -> Void)?
@@ -83,6 +142,13 @@ public final class CameraScanner: ObservableObject {
     public func captureManually() {
         guard !storageBusy else { return }
         pipeline.captureManually()
+    }
+
+    public func updateFrameOrientation(_ deviceOrientation: UIDeviceOrientation) {
+        guard let orientation = ScannerFrameOrientation(deviceOrientation: deviceOrientation),
+              orientation != frameOrientation else { return }
+        frameOrientation = orientation
+        pipeline.setFrameOrientation(orientation)
     }
 
     private func receive(_ event: CameraCapturePipeline.Event) {
@@ -151,6 +217,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
     private var autoEnabled = false
     private var storageBusy = false
     private var scansSpread = true
+    private var frameOrientation = ScannerFrameOrientation.portrait
     private var activeToken: UUID?
     private var lastAnalyzedTime = -Double.infinity
     private var lastTextCheckTime = -Double.infinity
@@ -245,13 +312,28 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         }
     }
 
+    func setFrameOrientation(_ orientation: ScannerFrameOrientation) {
+        analysisQueue.async { [self] in
+            guard frameOrientation != orientation else { return }
+            frameOrientation = orientation
+            // Keep the last captured fingerprint, but require a fresh stable view after rotation.
+            gate.pause()
+            lastTextCheckTime = -.infinity
+            textFallbackUntil = -.infinity
+            missingRectangleFrames = 0
+            lastOutcome = nil
+            emit(.outline(nil))
+        }
+    }
+
     func captureManually() {
         analysisQueue.async { [self] in
             guard !storageBusy else { return }
             guard let token = activeToken else { return }
             guard gate.beginManualCapture() else { return }
             emit(.status("正在扫描"))
-            requestPhoto(scansSpread: scansSpread, token: token, forceFullFrame: false)
+            requestPhoto(scansSpread: scansSpread, token: token, forceFullFrame: false,
+                         orientation: frameOrientation)
         }
     }
 
@@ -281,8 +363,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             connection.videoRotationAngle = 0
         }
         if let connection = photoOutput.connection(with: .video),
-           connection.isVideoRotationAngleSupported(90) {
-            connection.videoRotationAngle = 90
+           connection.isVideoRotationAngleSupported(frameOrientation.photoRotationAngle) {
+            connection.videoRotationAngle = frameOrientation.photoRotationAngle
         }
 
         videoOutput.alwaysDiscardsLateVideoFrames = true
@@ -334,6 +416,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         }
         guard timestamp - lastAnalyzedTime >= 0.10 else { return }
         lastAnalyzedTime = timestamp
+        let orientation = frameOrientation
 
         let request = VNDetectRectanglesRequest()
         request.maximumObservations = scansSpread ? 4 : 1
@@ -347,16 +430,19 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         do {
             let handler = VNImageRequestHandler(
                 cvPixelBuffer: pixelBuffer,
-                orientation: .right,
+                orientation: orientation.visionOrientation,
                 options: [:]
             )
             try handler.perform([request])
-            let orientedAspect = CGFloat(CVPixelBufferGetHeight(pixelBuffer))
-                / CGFloat(CVPixelBufferGetWidth(pixelBuffer))
+            let orientedAspect = orientation.orientedAspect(
+                rawWidth: CVPixelBufferGetWidth(pixelBuffer),
+                rawHeight: CVPixelBufferGetHeight(pixelBuffer)
+            )
             if let selection = selectPage(request.results ?? [], scansSpread: scansSpread,
                                           imageAspect: orientedAspect) {
                 let corners = selection.corners
-                if let fingerprint = pageFingerprint(pixelBuffer: pixelBuffer, corners: corners) {
+                if let fingerprint = pageFingerprint(pixelBuffer: pixelBuffer, corners: corners,
+                                                     orientation: orientation) {
                     frame = .init(timestamp: timestamp, corners: corners, fingerprint: fingerprint)
                 }
             }
@@ -383,7 +469,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                         CGPoint(x: 0.04, y: 0.96), CGPoint(x: 0.96, y: 0.96),
                         CGPoint(x: 0.96, y: 0.04), CGPoint(x: 0.04, y: 0.04)
                     ]
-                    if let fingerprint = pageFingerprint(pixelBuffer: pixelBuffer, corners: fullFrame) {
+                    if let fingerprint = pageFingerprint(pixelBuffer: pixelBuffer, corners: fullFrame,
+                                                         orientation: orientation) {
                         frame = .init(timestamp: timestamp, corners: fullFrame,
                                       fingerprint: fingerprint)
                         usedTextFallback = true
@@ -413,11 +500,16 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         }
         if outcome == .captureNow {
             requestPhoto(scansSpread: scansSpread, token: token,
-                         forceFullFrame: usedTextFallback)
+                         forceFullFrame: usedTextFallback, orientation: orientation)
         }
     }
 
-    private func requestPhoto(scansSpread: Bool, token: UUID, forceFullFrame: Bool) {
+    private func requestPhoto(
+        scansSpread: Bool,
+        token: UUID,
+        forceFullFrame: Bool,
+        orientation: ScannerFrameOrientation
+    ) {
         emit(.capturing(true, token))
         sessionQueue.async { [self] in
             let requestID = UUID()
@@ -428,8 +520,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 return
             }
             if let connection = photoOutput.connection(with: .video),
-               connection.isVideoRotationAngleSupported(90) {
-                connection.videoRotationAngle = 90
+               connection.isVideoRotationAngleSupported(orientation.photoRotationAngle) {
+                connection.videoRotationAngle = orientation.photoRotationAngle
             }
             let settings = AVCapturePhotoSettings()
             settings.photoQualityPrioritization = .balanced
@@ -580,7 +672,11 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                  CGPoint(x: 0.96, y: 0.04), CGPoint(x: 0.04, y: 0.04)], false, false)
     }
 
-    private func pageFingerprint(pixelBuffer: CVPixelBuffer, corners: [CGPoint]) -> [UInt8]? {
+    private func pageFingerprint(
+        pixelBuffer: CVPixelBuffer,
+        corners: [CGPoint],
+        orientation: ScannerFrameOrientation
+    ) -> [UInt8]? {
         guard CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess else {
             return nil
         }
@@ -618,9 +714,9 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 let top = blend(corners[0], corners[1], u)
                 let bottom = blend(corners[3], corners[2], u)
                 let point = blend(top, bottom, v)
-                // Vision's .right orientation has a bottom-left origin. The buffer does not.
-                let x = min(max(Int(((1 - point.y) * CGFloat(width - 1)).rounded()), 1), width - 2)
-                let y = min(max(Int(((1 - point.x) * CGFloat(height - 1)).rounded()), 1), height - 2)
+                let devicePoint = orientation.captureDevicePoint(fromVisionPoint: point)
+                let x = min(max(Int((devicePoint.x * CGFloat(width - 1)).rounded()), 1), width - 2)
+                let y = min(max(Int((devicePoint.y * CGFloat(height - 1)).rounded()), 1), height - 2)
                 var total = 0
                 for dy in -1...1 {
                     for dx in -1...1 { total += luminance(x: x + dx, y: y + dy) }

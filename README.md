@@ -4,9 +4,9 @@
 
 An iPhone client for continuous book-page and document scanning. The rear camera remains live after launch. Select single-page or two-page-spread mode, tap **Start scanning**, and PageFlow captures a high-quality image when a page is stable. After the page turns, it resumes automatically when it detects new page content; a shutter tap is not required for every page.
 
-> 当前状态 / Status: iOS 17+，SwiftUI 原生实现，无第三方 iOS 依赖。最新构建通过模拟器测试、签名、IPA 导出和 TestFlight 上传；连续翻页效果、书脊裁切和复杂排版仍必须在真实 iPhone 上验证。
+> 当前状态 / Status: iOS 17+，SwiftUI 原生实现，无第三方 iOS 依赖，支持手机竖屏和横屏扫描。最新构建通过模拟器测试、签名、IPA 导出和 TestFlight 上传；连续翻页效果、书脊裁切和复杂排版仍必须在真实 iPhone 上验证。
 >
-> iOS 17+ native SwiftUI implementation with no third-party iOS dependency. The latest build passed simulator tests, signing, IPA export, and TestFlight upload. Continuous page turns, book-gutter splitting, and complex layouts still require verification on a physical iPhone.
+> iOS 17+ native SwiftUI implementation with no third-party iOS dependency, supporting both portrait and landscape scanning. The latest build passed simulator tests, signing, IPA export, and TestFlight upload. Continuous page turns, book-gutter splitting, and complex layouts still require verification on a physical iPhone.
 
 ---
 
@@ -48,6 +48,7 @@ An iPhone client for continuous book-page and document scanning. The rear camera
 | 并发队列 / Work queues | 相机配置、画面分析、照片处理分别在独立队列执行，主线程只更新界面状态。/ Camera configuration, frame analysis, and photo processing run on separate queues; the main thread updates UI state only. | 避免 Vision 或图像处理卡住取景和按钮响应。/ Keeps Vision and image processing from blocking preview or controls. |
 | 分析限频 / Analysis throttling | 最多每 `0.10` 秒分析一帧；`alwaysDiscardsLateVideoFrames` 丢弃积压帧。/ At most one frame is analyzed every `0.10` seconds, and `alwaysDiscardsLateVideoFrames` drops backlog. | 让算法处理最新画面，避免快速翻页时排队分析旧画面。/ Processes the newest scene instead of queueing stale frames during fast page turns. |
 | 对焦与曝光 / Focus and exposure | 使用连续自动对焦、连续自动曝光，照片质量优先级为 balanced。/ Uses continuous autofocus, continuous autoexposure, and balanced photo quality. | 文本更容易清晰，同时避免最高质量模式造成不必要等待。/ Improves text clarity without the unnecessary delay of maximum quality. |
+| 设备方向 / Device orientation | 应用支持竖屏和左右横屏。手机方向变化会同步更新预览、Vision 分析、绿框坐标和高清照片的旋转角度。/ The app supports portrait and both landscape orientations. A device rotation updates preview, Vision analysis, outline coordinates, and high-resolution photo rotation together. | 双页摊开的宽度可在横屏中完整进入取景；四个处理阶段使用同一方向映射，避免只旋转界面造成检测与裁切不一致。/ A wide spread can fit in landscape preview. One orientation mapping is shared by all four stages, avoiding a UI-only rotation that misaligns detection and cropping. |
 
 核心代码在 [CameraScanner.swift](PageFlow/CameraScanner.swift)。`CameraScanner` 是 SwiftUI 可观察对象，负责把相机管线状态转换为界面上的“准备扫描 / 保持稳定 / 已扫描，翻页继续 / 扫描已暂停”等信息。`ContentView` 只在用户进入扫描、离开页面、打开导出预览或 App 退到后台时启动或停止相机。
 
@@ -75,6 +76,7 @@ Automatic capture does not take a photo as soon as an outline appears. It checks
 - **稳定门 / Stability gate**：`AutoCaptureGate` 同时比较连续帧的页框位置和低分辨率灰度指纹。首张至少持续约 `0.28` 秒，后续新页至少持续约 `0.36` 秒才请求照片。/ `AutoCaptureGate` compares both page-corner positions and a downsampled grayscale fingerprint across frames. The first page needs roughly `0.28` seconds of stability; a later new page needs roughly `0.36` seconds before a photo request.
 - **翻页继续 / Continue after page turns**：完成一次采集后，状态机保存该页指纹并进入 `waitingForTurn`。相同内容不会再次拍摄；识别到不同内容时重新开始稳定计时，稳定后自动采集下一页。/ After a capture, the state machine stores that page fingerprint and enters `waitingForTurn`. Matching content is not captured again. Different content starts a fresh stability window and triggers the next automatic capture when stable.
 - **开始和暂停的含义 / Meaning of Start and Pause**：开始按钮启用自动采集，暂停按钮只关闭自动采集，**不在每次成功扫描后自动触发**。/ Start enables automatic capture. Pause disables automatic capture only; it is **not triggered after each successful scan**.
+- **横竖屏切换 / Portrait and landscape switching**：方向变化会要求当前画面重新完成一次稳定判定，但保留已扫描页的指纹，防止旋转手机时把同一页重复扫描。双页扫描建议使用横屏，使整个摊开书页进入取景框。/ A rotation requires a fresh stability decision for the current view while retaining the captured-page fingerprint, preventing a device rotation from duplicating the same page. Use landscape for a two-page spread so the complete spread fits in the frame.
 - **存储背压 / Storage backpressure**：待保存页面达到阈值时，自动扫描暂缓请求新照片，避免照片数量超过写盘与 OCR 的处理能力。完成保存后继续。/ When pending saves reach a threshold, automatic capture temporarily holds new photo requests so storage and OCR are not overwhelmed. It resumes after the backlog clears.
 
 这些参数是算法判定下限，不等于用户看到的完整扫描耗时。完整耗时还包括相机对焦、拍照、透视处理、磁盘写入和 OCR。真机迭代时应以实测延迟、漏扫率和重扫率共同判断，不能仅通过缩短阈值追求速度。
@@ -170,6 +172,7 @@ SwiftUI ContentView
 | 场景 / Scenario | 当前行为 / Current behavior | 建议 / Recommendation |
 | --- | --- | --- |
 | 页面边缘不明显 / Weak page edges | 使用文字区域兜底，仍可能不触发。/ Uses a text fallback but can still miss detection. | 使用“补扫”，改善光线和背景对比。/ Use Manual capture; improve light and background contrast. |
+| 双页竖屏缺边 / Spread clipped in portrait | 竖屏可用于双页，但更窄的取景比例容易使书页未完整入镜。应用会按当前手机方向处理相机与照片。/ Portrait remains available for spreads, but its narrower preview can leave part of a book outside the frame. The app processes camera and photos in the current device orientation. | 双页优先横屏，并确保左右页和外侧边缘都在绿框内。/ Prefer landscape for spreads and keep both pages plus outer edges inside the outline. |
 | 快速连续翻页 / Fast turns | 需先检测页面变化再等待稳定窗口。/ A page change must be detected before a fresh stable window. | 翻页后短暂停住书页；以漏页/重页实测调参。/ Hold the page briefly after turning; tune using measured misses and duplicates. |
 | 弯曲书脊 / Curved gutter | 透视校正不能完全展平曲面。/ Perspective correction cannot fully flatten a curved surface. | 用支架压平书本，检查书脊附近文字。/ Use a stand or flatten the book; inspect gutter text. |
 | 双栏、表格、公式 / Columns, tables, formulas | 段落算法可能合并顺序错误。/ Paragraph rules can combine content in the wrong order. | 在文字页编辑后再导出。/ Edit the text page before export. |
@@ -184,6 +187,7 @@ SwiftUI ContentView
 - 小幅抖动、短暂检测丢失和轻微曝光变化不会无故重置或重复采集。/ Small jitter, brief detection loss, and slight exposure changes do not unnecessarily reset or duplicate capture.
 - 手动补扫不会与自动扫描并发重复。/ Manual capture does not duplicate automatic capture concurrently.
 - 暂停后恢复需要新的稳定窗口，且仍保留上一页指纹防重扫。/ Resume requires a fresh stability window while retaining the last page fingerprint for duplicate prevention.
+- 竖屏、倒竖屏和两种横屏下的方向映射与 Vision 坐标到相机坐标转换。/ Orientation mapping and Vision-to-camera coordinate conversion for portrait, upside-down portrait, and both landscape orientations.
 - 中文和英文段落整理、跨页纯文字 PDF、旧任务数据兼容和批量删除持久化。/ Chinese and English paragraph formatting, multipage text-PDF export, old-job compatibility, and persisted batch deletion.
 
 GitHub Actions 在 macOS runner 上执行 `xcodebuild test`，随后才进行签名、IPA 导出和 TestFlight 上传。该流程可以验证 Swift 编译、模拟器测试和发布配置；它不能替代真实 iPhone 上的摄像头、翻页速度、书脊和实际 OCR 验证。

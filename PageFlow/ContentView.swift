@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import PDFKit
 import SwiftUI
 import UIKit
@@ -70,7 +71,8 @@ struct ContentView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            CameraPreview(session: scanner.session, outline: scanner.pageOutline)
+            CameraPreview(session: scanner.session, outline: scanner.pageOutline,
+                          orientation: scanner.frameOrientation)
                 .ignoresSafeArea()
 
             if scanner.permissionDenied {
@@ -90,13 +92,21 @@ struct ContentView: View {
     private var lifecycleScanner: some View {
         scannerLayout
         .onAppear {
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            scanner.updateFrameOrientation(UIDevice.current.orientation)
             if let lastError = library.lastError { errorMessage = lastError }
             scanner.scansSpread = (scanMode == .spread)
             scanner.storageBusy = library.pendingCaptureCount >= 2
             scanner.onCapture = handleCapture
             updateCameraRunning()
         }
-        .onDisappear { scanner.stop() }
+        .onDisappear {
+            UIDevice.current.endGeneratingDeviceOrientationNotifications()
+            scanner.stop()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            scanner.updateFrameOrientation(UIDevice.current.orientation)
+        }
         .onChange(of: scenePhase) { _, _ in updateCameraRunning() }
         .onChange(of: showingLibrary) { _, _ in updateCameraRunning() }
         .onChange(of: showingPages) { _, _ in updateCameraRunning() }

@@ -1,5 +1,6 @@
 import CoreGraphics
 import PDFKit
+import UIKit
 import XCTest
 @testable import PageFlow
 
@@ -265,5 +266,41 @@ final class ScanLibraryBatchDeleteTests: XCTestCase {
                 atPath: pagesURL.appendingPathComponent(thumbnail).path
             ))
         }
+    }
+}
+
+final class ScannerFrameOrientationTests: XCTestCase {
+    func testDeviceOrientationUsesMatchingVisionAndPhotoRotation() {
+        XCTAssertEqual(ScannerFrameOrientation(deviceOrientation: .portrait), .portrait)
+        XCTAssertEqual(ScannerFrameOrientation(deviceOrientation: .portraitUpsideDown), .portraitUpsideDown)
+        XCTAssertEqual(ScannerFrameOrientation(deviceOrientation: .landscapeLeft), .landscapeLeft)
+        XCTAssertEqual(ScannerFrameOrientation(deviceOrientation: .landscapeRight), .landscapeRight)
+        XCTAssertNil(ScannerFrameOrientation(deviceOrientation: .faceUp))
+
+        XCTAssertEqual(ScannerFrameOrientation.portrait.photoRotationAngle, 90)
+        XCTAssertEqual(ScannerFrameOrientation.portraitUpsideDown.photoRotationAngle, 270)
+        XCTAssertEqual(ScannerFrameOrientation.landscapeLeft.photoRotationAngle, 0)
+        XCTAssertEqual(ScannerFrameOrientation.landscapeRight.photoRotationAngle, 180)
+    }
+
+    func testVisionPointsMapToRawCaptureCoordinatesForEveryOrientation() {
+        let point = CGPoint(x: 0.20, y: 0.70)
+
+        XCTAssertEqual(
+            ScannerFrameOrientation.portrait.captureDevicePoint(fromVisionPoint: point),
+            CGPoint(x: 0.30, y: 0.80)
+        )
+        XCTAssertEqual(
+            ScannerFrameOrientation.portraitUpsideDown.captureDevicePoint(fromVisionPoint: point),
+            CGPoint(x: 0.70, y: 0.20)
+        )
+        XCTAssertEqual(
+            ScannerFrameOrientation.landscapeLeft.captureDevicePoint(fromVisionPoint: point),
+            CGPoint(x: 0.20, y: 0.30)
+        )
+        XCTAssertEqual(
+            ScannerFrameOrientation.landscapeRight.captureDevicePoint(fromVisionPoint: point),
+            CGPoint(x: 0.80, y: 0.70)
+        )
     }
 }
