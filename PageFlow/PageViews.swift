@@ -398,6 +398,19 @@ private struct PageDetailView: View {
         library.activePages.first { $0.id == pageID }
     }
 
+    private var lowConfidenceLines: [OCRTextLine] {
+        guard let page, !page.isTextManuallyEdited, page.recognizedText != nil else { return [] }
+        return page.analysis?.lines.filter { $0.confidence < 0.75 } ?? []
+    }
+
+    private var displayedText: String {
+        if let text = page?.recognizedText { return text }
+        if library.isOCRFailed(pageID: pageID) {
+            return "文字识别失败，请点右上角菜单重新识别。扫描图片仍然保留，可导出图片 PDF 或图片。"
+        }
+        return "文字识别中"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Picker("查看内容", selection: $selectedTab) {
@@ -423,16 +436,7 @@ private struct PageDetailView: View {
                     .background(Color(.secondarySystemBackground))
                 }
             } else {
-                ScrollView {
-                    Text(page?.recognizedText ?? (library.isOCRFailed(pageID: pageID)
-                        ? "文字识别失败，请点右上角菜单重新识别。扫描图片仍然保留，可导出图片 PDF 或图片。"
-                        : "文字识别中"))
-                        .font(.system(size: 15))
-                        .lineSpacing(5)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(20)
-                }
+                recognizedTextView
             }
         }
         .navigationTitle("第 \((library.activePages.firstIndex { $0.id == pageID } ?? 0) + 1) 页")
@@ -442,8 +446,7 @@ private struct PageDetailView: View {
                 if selectedTab == 1 {
                     Menu {
                         Button("编辑文字", systemImage: "pencil") {
-                            textDraft = page?.recognizedText ?? ""
-                            showingTextEditor = true
+                            beginTextEditing()
                         }
                         .disabled(page?.recognizedText == nil)
                         Button("重新识别", systemImage: "text.viewfinder") {
@@ -485,6 +488,90 @@ private struct PageDetailView: View {
         }
         .task(id: pageID) {
             if let page { image = library.image(for: page) }
+        }
+    }
+
+    private var recognizedTextView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if !lowConfidenceLines.isEmpty {
+                    OCRLineReviewHint(lines: lowConfidenceLines, onEdit: beginTextEditing)
+                }
+                Text(displayedText)
+                    .font(.system(size: 15))
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(20)
+        }
+    }
+
+    private func beginTextEditing() {
+        textDraft = page?.recognizedText ?? ""
+        showingTextEditor = true
+    }
+}
+
+private struct OCRLineReviewHint: View {
+    let lines: [OCRTextLine]
+    let onEdit: () -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("这些行建议对照原图核对。候选文字仅供参考，不会自动替换正文。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ForEach(Array(lines.enumerated()), id: \.offset) { entry in
+                    OCRReviewLineRow(line: entry.element, number: entry.offset + 1)
+                }
+                Button("校对全文", systemImage: "pencil", action: onEdit)
+                    .buttonStyle(.bordered)
+            }
+            .padding(.top, 10)
+        } label: {
+            Label("有 \(lines.count) 行建议核对", systemImage: "text.badge.checkmark")
+                .font(.subheadline.weight(.medium))
+        }
+        .padding(14)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct OCRReviewLineRow: View {
+    let line: OCRTextLine
+    let number: Int
+
+    private var alternatives: [String] {
+        Array(line.alternatives.filter { !$0.isEmpty && $0 != line.text }.prefix(3))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("建议核对 \(number) · 原识别内容")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(line.text)
+                .font(.subheadline)
+                .textSelection(.enabled)
+            if !alternatives.isEmpty { alternativeRows }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 4)
+    }
+
+    private var alternativeRows: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("其他候选")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(Array(alternatives.enumerated()), id: \.offset) { entry in
+                Text("\(entry.offset + 1). \(entry.element)")
+                    .font(.subheadline)
+                    .textSelection(.enabled)
+            }
         }
     }
 }

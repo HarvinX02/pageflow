@@ -3,6 +3,45 @@ import UIKit
 import XCTest
 @testable import PageFlow
 
+final class OCRQualityTests: XCTestCase {
+    private let box = CGRect(x: 0.1, y: 0.5, width: 0.8, height: 0.03)
+
+    func testClearerSecondPassCanCorrectLowConfidenceLineButRetainsReviewEvidence() {
+        let original = OCRTextLine(text: "原文识别结杲", box: box, confidence: 0.50)
+        let improved = OCRTextLine(text: "原文识别结果", box: box, confidence: 0.93)
+        let result = TextRecognition.reconcile(primary: [original], enhanced: [improved])[0]
+        XCTAssertEqual(result.text, improved.text)
+        XCTAssertLessThan(result.confidence, 0.75)
+        XCTAssertTrue(result.alternatives.contains(original.text))
+        XCTAssertEqual(result.box, original.box)
+    }
+
+    func testEnhancedPassCannotSilentlyChangeAmountOrDifferentRegion() {
+        let original = OCRTextLine(text: "金额1200元", box: box, confidence: 0.45)
+        let changed = OCRTextLine(text: "金额1280元", box: box, confidence: 0.99)
+        XCTAssertEqual(TextRecognition.reconcile(primary: [original], enhanced: [changed])[0].text,
+                       original.text)
+        let otherRegion = OCRTextLine(text: "金额1200元", box: CGRect(x: 0.1, y: 0.2, width: 0.8, height: 0.03),
+                                      confidence: 0.99)
+        XCTAssertEqual(TextRecognition.reconcile(primary: [original], enhanced: [otherRegion]), [original])
+    }
+
+    func testConfidentPrimaryLineIsNeverReplacedByEnhancement() {
+        let original = OCRTextLine(text: "已经清楚的正文", box: box, confidence: 0.90)
+        let changed = OCRTextLine(text: "不应替换的正文", box: box, confidence: 0.99)
+        XCTAssertEqual(TextRecognition.reconcile(primary: [original], enhanced: [changed]), [original])
+    }
+
+    func testLegacyOCRLineWithoutAlternativesRemainsReadable() throws {
+        let encoded = try JSONEncoder().encode(OCRTextLine(text: "旧版识别", box: box))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object.removeValue(forKey: "alternatives")
+        let restored = try JSONDecoder().decode(OCRTextLine.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(restored.text, "旧版识别")
+        XCTAssertTrue(restored.alternatives.isEmpty)
+    }
+}
+
 final class OCRReadingOrderTests: XCTestCase {
     private func line(_ text: String, x: CGFloat = 0.1, y: CGFloat,
                       width: CGFloat = 0.8, height: CGFloat = 0.03) -> OCRTextLine {

@@ -663,7 +663,10 @@ final class ScanLibrary: ObservableObject {
         let destination = exportFileURL(for: document, extension: "pdf")
         switch content {
         case .text:
-            try PDFExporter.renderText(try textForExport(in: document), paper: paper, to: destination)
+            _ = try textForExport(in: document)
+            try LayoutTextExporter.renderPDF(
+                LayoutTextExporter.snapshot(document, pagesURL: pagesURL), paper: paper, to: destination
+            )
         case .originalImage:
             try PDFExporter.renderImages(document, paper: paper, pagesURL: pagesURL, to: destination)
         }
@@ -688,15 +691,18 @@ final class ScanLibrary: ObservableObject {
             return
         }
 
-        let recognizedText: String
+        let textLayout: [PageTextLayout]
         if content == .text {
-            do { recognizedText = try textForExport(in: document) }
+            do {
+                _ = try textForExport(in: document)
+                textLayout = LayoutTextExporter.snapshot(document, pagesURL: pagesURL)
+            }
             catch {
                 completion(.failure(error))
                 return
             }
         } else {
-            recognizedText = ""
+            textLayout = []
         }
 
         let pagesURL = pagesURL
@@ -706,7 +712,7 @@ final class ScanLibrary: ObservableObject {
             do {
                 switch content {
                 case .text:
-                    try PDFExporter.renderText(recognizedText, paper: paper, to: destination)
+                    try LayoutTextExporter.renderPDF(textLayout, paper: paper, to: destination)
                 case .originalImage:
                     try PDFExporter.renderImages(document, paper: paper, pagesURL: pagesURL, to: destination)
                 }
@@ -764,9 +770,7 @@ final class ScanLibrary: ObservableObject {
         guard !document.pages.isEmpty else { throw ScanLibraryError.emptyDocument }
         _ = try textForExport(in: document)
 
-        let body = document.pages.enumerated().map { index, page in
-            "第 \(index + 1) 页\n\(page.recognizedText ?? "")"
-        }.joined(separator: "\n\n") + "\n"
+        let body = LayoutTextExporter.plainText(LayoutTextExporter.snapshot(document, pagesURL: pagesURL))
         let destination = try exportURL(for: document, extension: "txt")
         try Data(body.utf8).write(to: destination, options: .atomic)
         return destination
@@ -781,7 +785,8 @@ final class ScanLibrary: ObservableObject {
         let text = document.pages.compactMap(\.recognizedText)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .joined(separator: "\n\n")
-        guard !text.isEmpty else { throw ScanLibraryError.emptyRecognizedText }
+        // Successfully recognized blank/fully filtered pages still have a place in
+        // the scan's page sequence and must remain blank pages in layout exports.
         return text
     }
 

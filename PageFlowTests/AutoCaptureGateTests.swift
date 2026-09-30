@@ -150,6 +150,42 @@ final class AutoCaptureGateTests: XCTestCase {
         XCTAssertEqual(gate.observe(frame(20.50, fingerprint: second), autoEnabled: true), .holdStill)
         XCTAssertEqual(gate.observe(frame(20.60, fingerprint: second), autoEnabled: true), .captureNow)
     }
+    func testSimilarBookPageContinuesAfterObservedTurnAndOneSecondInterval() {
+        var gate = AutoCaptureGate()
+        let first = [UInt8](repeating: 200, count: 256)
+        var similar = first
+        for index in 0..<16 { similar[index] = 160 }
+        _ = gate.observe(frame(0, fingerprint: first), autoEnabled: true)
+        _ = gate.observe(frame(0.1, fingerprint: first), autoEnabled: true)
+        XCTAssertEqual(gate.observe(frame(0.3, fingerprint: first), autoEnabled: true), .captureNow)
+        gate.finishCapture(success: true, at: 0.3)
+        _ = gate.observe(nil, autoEnabled: true)
+        _ = gate.observe(nil, autoEnabled: true)
+        XCTAssertEqual(gate.observe(frame(0.8, fingerprint: similar), autoEnabled: true), .coolingDown)
+        XCTAssertEqual(gate.observe(frame(1.0, fingerprint: similar), autoEnabled: true), .coolingDown)
+        XCTAssertEqual(gate.observe(frame(1.29, fingerprint: similar), autoEnabled: true), .coolingDown)
+        XCTAssertEqual(gate.observe(frame(1.31, fingerprint: similar), autoEnabled: true), .captureNow)
+    }
+
+    func testWeakChangeWithoutTurnDoesNotCaptureAndUniformExposureAfterLossDoesNotCapture() {
+        var gate = AutoCaptureGate()
+        let first = [UInt8](repeating: 200, count: 256)
+        var similar = first
+        for index in 0..<16 { similar[index] = 160 }
+        _ = gate.observe(frame(0, fingerprint: first), autoEnabled: true)
+        _ = gate.observe(frame(0.1, fingerprint: first), autoEnabled: true)
+        _ = gate.observe(frame(0.3, fingerprint: first), autoEnabled: true)
+        gate.finishCapture(success: true, at: 0.3)
+        for time in [1.4, 1.6, 1.9] {
+            XCTAssertEqual(gate.observe(frame(time, fingerprint: similar), autoEnabled: true), .waitingForTurn)
+        }
+        _ = gate.observe(nil, autoEnabled: true)
+        _ = gate.observe(nil, autoEnabled: true)
+        let brighter = [UInt8](repeating: 225, count: 256)
+        for time in [2.1, 2.3, 2.6] {
+            XCTAssertEqual(gate.observe(frame(time, fingerprint: brighter), autoEnabled: true), .waitingForTurn)
+        }
+    }
 }
 
 final class OCRParagraphFormatterTests: XCTestCase {

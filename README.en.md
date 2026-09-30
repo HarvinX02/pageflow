@@ -9,6 +9,20 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
 
+## Current work: five capture and export improvements
+
+This change is being submitted for cloud validation. The last validated release is `0.1.0 (11)`; its test result does not validate this new code.
+
+| Requirement | Implementation and principle | Limits |
+| --- | --- | --- |
+| Faster scanning | Readable upright images run one accurate OCR pass. Capture uses inexpensive text geometry and only probes alternative orientation when needed. A strong observed page turn permits a smaller final image difference. | The minimum one-second interval remains. Physical-device latency is not yet measured. |
+| Crop exactly to the green outline | Freeze preview corners, map video/photo field of view, then perspective-crop that same quadrilateral. Storage never performs a second outer crop. | Page movement between the video frame and photo can still shift content. |
+| Better recognition | Only uncertain lines receive a mildly enhanced second pass. Replacement requires overlap, confidence gain, comparable length, and unchanged digits. Keep alternatives for review. | Not error-free; conflicting amounts are never silently replaced. |
+| Centered single leaf | Prefer a rectangle containing the view center. A consistent dark spine in a full-book rectangle selects only the center-side leaf. | Do not guess when centered on the spine; retain ordinary landscape paper when no reliable spine exists. |
+| Original-format text output | `LayoutTextExporter` draws selectable text at OCR coordinates. TXT retains physical rows, estimated indentation/blank lines and form-feed page separators. | Text PDF contains no scan bitmap; exact fonts and table rules are not reconstructed. A monospaced TXT viewer is recommended. |
+
+Manually edited text uses the current text and explicit line breaks on its corresponding PDF page. Old OCR coordinates cannot safely represent edited content and never overwrite it. Original-layout text PDF, scan-image PDF, individual images and stitched images remain separate outputs.
+
 ## Workflow
 
 1. Open the app, allow camera access, and select **Single page** or **Two-page spread**.
@@ -72,7 +86,7 @@ Portrait, upside-down portrait, and both landscape orientations are supported. A
 
 Landscape is recommended for spreads so both leaves and outer edges fit in frame. In landscape, the lower status area, thumbnails, and control area are hidden to maximize camera height. The top toolbar keeps mode selection and Start/Pause; **More** (`…`) contains Manual capture and Finish.
 
-### Perspective correction and spread splitting
+### Previous perspective correction and spread splitting (superseded by the outline rules above)
 
 Spread captures retain the full frame until [PageImageProcessor.swift](PageFlow/PageImageProcessor.swift) handles text orientation and splitting. Previously the full-frame fallback could send an unsplit book to single-page OCR. Orientation now precedes leaf selection so one side is not cropped too early.
 

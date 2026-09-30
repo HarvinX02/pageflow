@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import PageFlow
 
 final class PageImageProcessorTests: XCTestCase {
@@ -20,5 +21,68 @@ final class PageImageProcessorTests: XCTestCase {
             XCTAssertGreaterThan(regions[1].width, 0)
             XCTAssertEqual(regions[1].maxX, 100)
         }
+    }
+
+    func testPhotoMappingRetainsGreenRegionForMatchingCameraAspect() {
+        let corners = [CGPoint(x: 0.1, y: 0.9), CGPoint(x: 0.8, y: 0.85),
+                       CGPoint(x: 0.9, y: 0.2), CGPoint(x: 0.15, y: 0.1)]
+        XCTAssertEqual(ScannerCropGeometry.photoCorners(corners, videoAspect: 0.75, photoAspect: 0.75), corners)
+    }
+
+    func testWidescreenVideoMapsIntoFullPhotoWithoutStretching() {
+        let full = [CGPoint(x: 0, y: 1), CGPoint(x: 1, y: 1),
+                    CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 0)]
+        let mapped = ScannerCropGeometry.photoCorners(full, videoAspect: 16.0 / 9, photoAspect: 4.0 / 3)
+        XCTAssertEqual(mapped[0].x, 0, accuracy: 0.0001)
+        XCTAssertEqual(mapped[0].y, 0.875, accuracy: 0.0001)
+        XCTAssertEqual(mapped[2].y, 0.125, accuracy: 0.0001)
+        let portrait = ScannerCropGeometry.photoCorners(full, videoAspect: 9.0 / 16, photoAspect: 3.0 / 4)
+        XCTAssertEqual(portrait[0].x, 0.125, accuracy: 0.0001)
+        XCTAssertEqual(portrait[1].x, 0.875, accuracy: 0.0001)
+        XCTAssertEqual(portrait[0].y, 1, accuracy: 0.0001)
+    }
+
+    func testBookSpineMustNotArbitrarilyChooseLeftOrRightPage() throws {
+        let book = [CGPoint(x: 0.1, y: 0.9), CGPoint(x: 0.9, y: 0.9),
+                    CGPoint(x: 0.9, y: 0.1), CGPoint(x: 0.1, y: 0.1)]
+        XCTAssertNil(ScannerCropGeometry.singleLeaf(book, gutter: 0.5))
+        let left = try XCTUnwrap(ScannerCropGeometry.singleLeaf(book, gutter: 0.5, aim: CGPoint(x: 0.3, y: 0.5)))
+        let right = try XCTUnwrap(ScannerCropGeometry.singleLeaf(book, gutter: 0.5, aim: CGPoint(x: 0.7, y: 0.5)))
+        XCTAssertLessThan(left[1].x, 0.5)
+        XCTAssertGreaterThan(right[0].x, 0.5)
+        XCTAssertEqual(left[0], book[0])
+        XCTAssertEqual(right[1], book[1])
+    }
+
+    func testWideSheetWithoutBindingIsNotForcedIntoHalfPages() {
+        let landscapeSheet = [CGPoint(x: 0.05, y: 0.8), CGPoint(x: 0.95, y: 0.8),
+                              CGPoint(x: 0.95, y: 0.2), CGPoint(x: 0.05, y: 0.2)]
+        XCTAssertEqual(ScannerCropGeometry.singlePageRegion(landscapeSheet, gutter: nil), landscapeSheet)
+        XCTAssertNil(ScannerCropGeometry.singlePageRegion(landscapeSheet, gutter: 0.5))
+    }
+
+    func testBindingRequiresContinuousShadowNotScatteredText() throws {
+        var pixels = [UInt8](repeating: 230, count: 24 * 32)
+        for row in 4..<28 { pixels[row * 24 + 12] = 70 }
+        let binding = try XCTUnwrap(ScannerCropGeometry.bindingFraction(pixels))
+        XCTAssertEqual(binding, (12.5 / 24 * 0.90) + 0.05, accuracy: 0.0001)
+        for row in 4..<18 { pixels[row * 24 + 12] = 230 }
+        XCTAssertNil(ScannerCropGeometry.bindingFraction(pixels))
+    }
+
+    func testSinglePageStorageDoesNotChooseAnotherOuterCrop() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 180), format: format).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 120, height: 180))
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 20, y: 20, width: 80, height: 140))
+        }
+        let pages = try PageImageProcessor.prepare(image, splitSpread: false)
+        XCTAssertEqual(pages.count, 1)
+        XCTAssertEqual(pages[0].cgImage?.width, 120)
+        XCTAssertEqual(pages[0].cgImage?.height, 180)
     }
 }

@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 import UIKit
@@ -9,20 +10,23 @@ struct OCRTextLine: Codable, Equatable, Sendable {
     let text: String
     let box: CGRect
     let confidence: Float
+    let alternatives: [String]
 
-    init(text: String, box: CGRect, confidence: Float = 1) {
+    init(text: String, box: CGRect, confidence: Float = 1, alternatives: [String] = []) {
         self.text = text
         self.box = box
         self.confidence = confidence
+        self.alternatives = alternatives
     }
 
-    private enum CodingKeys: String, CodingKey { case text, box, confidence }
+    private enum CodingKeys: String, CodingKey { case text, box, confidence, alternatives }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         text = try values.decode(String.self, forKey: .text)
         box = try values.decode(CGRect.self, forKey: .box)
         confidence = try values.decodeIfPresent(Float.self, forKey: .confidence) ?? 1
+        alternatives = try values.decodeIfPresent([String].self, forKey: .alternatives) ?? []
     }
 }
 
@@ -44,10 +48,24 @@ struct OCRPageAnalysis: Codable, Equatable, Sendable {
 }
 
 enum TextRecognition {
+    private static let imageContext = CIContext(options: [.cacheIntermediates: false])
     private struct OrientationEvidence {
         let score: Double
         let horizontalLines: Int
         let meanConfidence: Double
+    }
+
+    /// Normal captures trust the camera's orientation metadata. A cheap text-box
+    /// detector only invokes OCR direction probes when the printed rows are sideways.
+    static func captureUprightImage(_ image: UIImage) throws -> UIImage {
+        let normalized = try normalize(image)
+        guard let bitmap = normalized.cgImage else { throw ScanLibraryError.invalidImage }
+        let geometry = textGeometry(in: bitmap)
+        guard geometry.vertical >= 3, geometry.vertical > geometry.horizontal * 2 else {
+            return normalized
+        }
+        // Orientation uncertainty must not discard a successfully acquired photo.
+        return (try? uprightImage(normalized)) ?? normalized
     }
 
     /// Call on the image-processing queue before splitting a book spread.
@@ -89,33 +107,38 @@ enum TextRecognition {
         guard let image = UIImage(contentsOfFile: url.path) else {
             throw ScanLibraryError.invalidImage
         }
-        let upright = try uprightImage(image)
-        guard let bitmap = upright.cgImage else { throw ScanLibraryError.invalidImage }
-        let request = request(level: .accurate)
-        try VNImageRequestHandler(cgImage: bitmap, orientation: .up, options: [:]).perform([request])
-        let observations = request.results ?? []
-
-        // Remove small camera tilt from reading coordinates, without changing the image.
-        // Sorting exact midY values mixes fragments of one line with neighbouring rows.
-        let slopes = observations.compactMap { observation -> CGFloat? in
-            let dx = observation.bottomRight.x - observation.bottomLeft.x
-            guard dx > 0.12 else { return nil }
-            let slope = (observation.bottomRight.y - observation.bottomLeft.y) / dx
-            return abs(slope) < 0.20 ? slope : nil
+        let normalized = try normalize(image)
+        guard var bitmap = normalized.cgImage else { throw ScanLibraryError.invalidImage }
+        // The first full-resolution request is the final request for a readable page.
+        // Previously every leaf repeated 1–4 direction OCR probes before this request.
+        var observations = try recognize(bitmap)
+        let confidence = meanConfidence(observations)
+        let horizontal = observations.filter { $0.boundingBox.width > $0.boundingBox.height * 2 }.count
+        if (horizontal < 3 && confidence < 0.80) || confidence < 0.55 {
+            let geometry = textGeometry(in: bitmap)
+            if geometry.horizontal + geometry.vertical >= 3,
+               let upright = try? uprightImage(normalized), let candidate = upright.cgImage,
+               candidate !== bitmap {
+                let rescued = try recognize(candidate)
+                if recognitionScore(rescued) > recognitionScore(observations) * 1.10 {
+                    bitmap = candidate
+                    observations = rescued
+                }
+            }
         }
-        let slope = slopes.count >= 3 ? median(slopes) : 0
-        let lines = observations.compactMap { observation -> OCRTextLine? in
-            guard let candidate = observation.topCandidates(1).first else { return nil }
-            let original = observation.boundingBox
-            let edgeHeight = (hypot(observation.topLeft.x - observation.bottomLeft.x,
-                                    observation.topLeft.y - observation.bottomLeft.y)
-                            + hypot(observation.topRight.x - observation.bottomRight.x,
-                                    observation.topRight.y - observation.bottomRight.y)) / 2
-            let height = max(original.height * 0.45, min(original.height, edgeHeight))
-            let box = CGRect(x: original.minX,
-                             y: original.midY - slope * (original.midX - 0.5) - height / 2,
-                             width: original.width, height: height)
-            return OCRTextLine(text: candidate.string, box: box, confidence: candidate.confidence)
+
+        var lines = textLines(from: observations)
+        let uncertain = lines.filter { $0.confidence < 0.75 && !$0.text.isEmpty }
+        if !uncertain.isEmpty, let enhanced = enhancedImage(bitmap) {
+            // Re-read only the uncertain region, using mild sharpening and no language
+            // autocorrection. Strong evidence is required before replacing a character.
+            let bounds = uncertain.reduce(CGRect.null) { $0.union($1.box) }
+                .insetBy(dx: -0.012, dy: -0.012)
+                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            if bounds.width > 0, bounds.height > 0,
+               let second = try? recognize(enhanced, correctingLanguage: false, region: bounds) {
+                lines = reconcile(primary: lines, enhanced: textLines(from: second))
+            }
         }
         return OCRPageAnalysis(
             lines: lines,
@@ -126,13 +149,114 @@ enum TextRecognition {
         )
     }
 
+    private static func textLines(from observations: [VNRecognizedTextObservation]) -> [OCRTextLine] {
+        // Remove small camera tilt from reading coordinates, without changing the image.
+        // Sorting exact midY values mixes fragments of one line with neighbouring rows.
+        let slopes = observations.compactMap { observation -> CGFloat? in
+            let dx = observation.bottomRight.x - observation.bottomLeft.x
+            guard dx > 0.12 else { return nil }
+            let slope = (observation.bottomRight.y - observation.bottomLeft.y) / dx
+            return abs(slope) < 0.20 ? slope : nil
+        }
+        let slope = slopes.count >= 3 ? median(slopes) : 0
+        return observations.compactMap { observation -> OCRTextLine? in
+            guard let candidate = observation.topCandidates(1).first else { return nil }
+            let original = observation.boundingBox
+            let edgeHeight = (hypot(observation.topLeft.x - observation.bottomLeft.x,
+                                    observation.topLeft.y - observation.bottomLeft.y)
+                            + hypot(observation.topRight.x - observation.bottomRight.x,
+                                    observation.topRight.y - observation.bottomRight.y)) / 2
+            let height = max(original.height * 0.45, min(original.height, edgeHeight))
+            let box = CGRect(x: original.minX,
+                             y: original.midY - slope * (original.midX - 0.5) - height / 2,
+                             width: original.width, height: height)
+            return OCRTextLine(text: candidate.string, box: box, confidence: candidate.confidence,
+                               alternatives: observation.topCandidates(3).dropFirst().map(\.string))
+        }
+    }
+
+    /// A confidence increase alone is insufficient: the region and amount of text
+    /// must agree, and numeric changes remain a manual-review decision.
+    static func reconcile(primary: [OCRTextLine], enhanced: [OCRTextLine]) -> [OCRTextLine] {
+        primary.map { original in
+            guard original.confidence < 0.75,
+                  let alternative = enhanced.max(by: {
+                      overlap(original.box, $0.box) < overlap(original.box, $1.box)
+                  }), overlap(original.box, alternative.box) >= 0.65 else { return original }
+            let lengthRatio = Double(min(original.text.count, alternative.text.count)) /
+                Double(max(1, max(original.text.count, alternative.text.count)))
+            let sameNumbers = original.text.filter(\.isNumber) == alternative.text.filter(\.isNumber)
+            let replace = alternative.confidence >= original.confidence + 0.12 &&
+                alternative.confidence >= 0.80 && lengthRatio >= 0.80 && sameNumbers
+            let chosen = replace ? alternative : original
+            var candidates: [String] = []
+            for text in [original.text, alternative.text] + original.alternatives + alternative.alternatives
+                where text != chosen.text && !candidates.contains(text) {
+                candidates.append(text)
+            }
+            // Disagreement stays visible for checking even after choosing the stronger result.
+            let confidence = original.text == alternative.text ? max(original.confidence, alternative.confidence)
+                : min(chosen.confidence, 0.74)
+            return OCRTextLine(text: chosen.text, box: original.box, confidence: confidence,
+                               alternatives: Array(candidates.prefix(3)))
+        }
+    }
+
+    private static func overlap(_ first: CGRect, _ second: CGRect) -> CGFloat {
+        let intersection = first.intersection(second)
+        guard !intersection.isNull else { return 0 }
+        return intersection.width * intersection.height /
+            max(0.000001, max(first.width * first.height, second.width * second.height))
+    }
+
+    private static func recognize(_ bitmap: CGImage, correctingLanguage: Bool = true,
+                                  region: CGRect? = nil) throws -> [VNRecognizedTextObservation] {
+        let request = request(level: .accurate)
+        request.usesLanguageCorrection = correctingLanguage
+        if let region { request.regionOfInterest = region }
+        try VNImageRequestHandler(cgImage: bitmap, orientation: .up, options: [:]).perform([request])
+        return request.results ?? []
+    }
+
+    private static func meanConfidence(_ observations: [VNRecognizedTextObservation]) -> Double {
+        let values = observations.compactMap { $0.topCandidates(1).first?.confidence }
+        return values.isEmpty ? 0 : values.reduce(0.0) { $0 + Double($1) } / Double(values.count)
+    }
+
+    private static func recognitionScore(_ observations: [VNRecognizedTextObservation]) -> Double {
+        observations.reduce(0.0) {
+            guard let result = $1.topCandidates(1).first else { return $0 }
+            return $0 + Double(min(result.string.count, 80)) * pow(Double(result.confidence), 2)
+        }
+    }
+
+    private static func textGeometry(in bitmap: CGImage) -> (horizontal: Int, vertical: Int) {
+        let image = thumbnail(bitmap, maximumSide: 900) ?? bitmap
+        let request = VNDetectTextRectanglesRequest()
+        request.reportCharacterBoxes = false
+        guard (try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])) != nil else {
+            return (0, 0)
+        }
+        let boxes = (request.results ?? []).map(\.boundingBox)
+        let aspect = CGFloat(image.width) / CGFloat(image.height)
+        return (boxes.filter { $0.width * aspect > $0.height * 2.5 }.count,
+                boxes.filter { $0.height > $0.width * aspect * 2.5 }.count)
+    }
+
+    private static func enhancedImage(_ bitmap: CGImage) -> CGImage? {
+        let image = CIImage(cgImage: bitmap)
+            .applyingFilter("CIColorControls", parameters: ["inputSaturation": 0, "inputContrast": 1.08])
+            .applyingFilter("CIUnsharpMask", parameters: ["inputRadius": 1.2, "inputIntensity": 0.35])
+        return imageContext.createCGImage(image, from: image.extent)
+    }
+
     static func recognize(at url: URL) throws -> String { try analyze(at: url).text }
 
     private static func request(level: VNRequestTextRecognitionLevel) -> VNRecognizeTextRequest {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = level
         request.usesLanguageCorrection = true
-        request.minimumTextHeight = 0.007
+        request.minimumTextHeight = 0.004
         if let supported = try? request.supportedRecognitionLanguages() {
             let languages = ["zh-Hans", "zh-Hant", "en-US"].filter { supported.contains($0) }
             if !languages.isEmpty { request.recognitionLanguages = languages }
@@ -220,6 +344,22 @@ enum OCRParagraphFormatter {
             .joined(separator: "\n\n")
     }
 
+    /// Preserve each physical text line and its coordinates for both PDF and TXT.
+    /// Apply the same marginal-text rules used by the reading view, without reflow.
+    static func layoutLines(_ lines: [OCRTextLine], repeatedMarginalTexts: Set<String> = [],
+                            watermark: String? = nil) -> [OCRTextLine] {
+        filtered(lines, repeated: repeatedMarginalTexts).compactMap { line in
+            let text: String
+            if let watermark, !watermark.isEmpty {
+                text = line.text.replacingOccurrences(of: watermark, with: "",
+                                                      options: [.caseInsensitive, .literal])
+            } else { text = line.text }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return OCRTextLine(text: text, box: line.box, confidence: line.confidence,
+                               alternatives: line.alternatives)
+        }
+    }
+
     static func firstParagraphEnd(_ lines: [OCRTextLine]) -> CGPoint? {
         paragraphs(filtered(lines, repeated: [])).first?.end
     }
@@ -233,7 +373,8 @@ enum OCRParagraphFormatter {
             let text = $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, $0.box.width > 0, $0.box.height > 0,
                   $0.box.origin.x.isFinite, $0.box.origin.y.isFinite else { return nil }
-            return OCRTextLine(text: text, box: $0.box, confidence: $0.confidence)
+            return OCRTextLine(text: text, box: $0.box, confidence: $0.confidence,
+                               alternatives: $0.alternatives)
         }
     }
 

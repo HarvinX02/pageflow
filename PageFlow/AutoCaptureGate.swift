@@ -37,6 +37,7 @@ struct AutoCaptureGate {
     private var capturedFingerprint: [UInt8]?
     private var pendingFingerprint: [UInt8]?
     private var sawTurn = false
+    private var sawPhysicalTurn = false
     private var captureInProgress = false
     private var cooldownUntil: TimeInterval = -.infinity
 
@@ -52,6 +53,7 @@ struct AutoCaptureGate {
         stableFrames = 0
         missingFrames = 0
         sawTurn = false
+        sawPhysicalTurn = false
     }
 
     mutating func observe(_ observation: Observation?, autoEnabled: Bool) -> Outcome {
@@ -64,7 +66,7 @@ struct AutoCaptureGate {
                 previous = nil
                 stableSince = nil
                 stableFrames = 0
-                if capturedFingerprint != nil { sawTurn = true }
+                if capturedFingerprint != nil { sawTurn = true; sawPhysicalTurn = true }
             }
             return captureInProgress ? .capturing : .searching
         }
@@ -85,6 +87,9 @@ struct AutoCaptureGate {
                 if capturedFingerprint != nil && (cornerMotion > 0.045 || imageMotion > 0.095) {
                     sawTurn = true
                 }
+                if capturedFingerprint != nil && (cornerMotion > 0.07 || imageMotion > 0.15) {
+                    sawPhysicalTurn = true
+                }
             } else {
                 stableFrames += 1
             }
@@ -99,8 +104,14 @@ struct AutoCaptureGate {
         if let capturedFingerprint {
             let difference = fingerprintDistance(capturedFingerprint, current.fingerprint)
             if difference > 0.085 { sawTurn = true }
-            if difference < 0.025 && stableFrames >= 3 { sawTurn = false }
-            if !sawTurn || difference < 0.04 { return .waitingForTurn }
+            if difference < 0.008 && stableFrames >= 3 {
+                sawTurn = false
+                sawPhysicalTurn = false
+            }
+            // Similar book layouts need less residual change after an observed page turn.
+            // Without that evidence, small exposure/contrast shifts cannot release the gate.
+            let requiredDifference = sawPhysicalTurn ? 0.016 : 0.04
+            if !sawTurn || difference < requiredDifference { return .waitingForTurn }
         }
 
         guard autoEnabled else { return .waitingForTurn }
@@ -116,6 +127,7 @@ struct AutoCaptureGate {
         pendingFingerprint = current.fingerprint
         captureInProgress = true
         sawTurn = false
+        sawPhysicalTurn = false
         return .captureNow
     }
 
@@ -124,6 +136,7 @@ struct AutoCaptureGate {
         captureInProgress = true
         pendingFingerprint = previous?.fingerprint
         sawTurn = false
+        sawPhysicalTurn = false
         return true
     }
 

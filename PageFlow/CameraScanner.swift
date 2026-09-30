@@ -62,6 +62,79 @@ enum ScannerFrameOrientation: Equatable {
     }
 }
 
+struct ScannerCaptureRegion {
+    let corners: [CGPoint]
+    let videoAspect: CGFloat
+    let timestamp: TimeInterval
+}
+
+/// Normalized coordinates refer to the oriented camera image, with the origin at bottom left.
+enum ScannerCropGeometry {
+    static func photoCorners(_ corners: [CGPoint], videoAspect: CGFloat, photoAspect: CGFloat) -> [CGPoint] {
+        guard corners.count == 4, videoAspect.isFinite, photoAspect.isFinite,
+              videoAspect > 0, photoAspect > 0 else { return [] }
+        // Both outputs use the same wide camera and no video stabilization. When the video
+        // format has a different aspect, its field of view is a centered crop of the photo.
+        let scaleX = min(1, videoAspect / photoAspect)
+        let scaleY = min(1, photoAspect / videoAspect)
+        guard corners.allSatisfy({ $0.x.isFinite && $0.y.isFinite &&
+            (0...1).contains($0.x) && (0...1).contains($0.y) }) else { return [] }
+        if scaleX == 1 && scaleY == 1 { return corners }
+        return corners.map { CGPoint(x: 0.5 + ($0.x - 0.5) * scaleX,
+                                     y: 0.5 + ($0.y - 0.5) * scaleY) }
+    }
+
+    static func singleLeaf(_ corners: [CGPoint], gutter: CGFloat,
+                           aim: CGPoint = CGPoint(x: 0.5, y: 0.5)) -> [CGPoint]? {
+        guard corners.count == 4, gutter > 0.2, gutter < 0.8 else { return nil }
+        func blend(_ a: CGPoint, _ b: CGPoint, _ fraction: CGFloat) -> CGPoint {
+            CGPoint(x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction)
+        }
+        let left = blend(corners[0], corners[3], 0.5)
+        let right = blend(corners[1], corners[2], 0.5)
+        guard right.x - left.x > 0.1 else { return nil }
+        let aimedFraction = (aim.x - left.x) / (right.x - left.x)
+        guard (0...1).contains(aimedFraction), abs(aimedFraction - gutter) > 0.065 else { return nil }
+        // Move slightly away from the binding, excluding its shadow and the neighbouring leaf.
+        let cut = min(0.97, max(0.03, gutter + (aimedFraction < gutter ? -0.015 : 0.015)))
+        let top = blend(corners[0], corners[1], cut)
+        let bottom = blend(corners[3], corners[2], cut)
+        return aimedFraction < gutter
+            ? [corners[0], top, bottom, corners[3]]
+            : [top, corners[1], corners[2], bottom]
+    }
+
+    static func singlePageRegion(_ corners: [CGPoint], gutter: CGFloat?,
+                                 aim: CGPoint = CGPoint(x: 0.5, y: 0.5)) -> [CGPoint]? {
+        guard corners.count == 4 else { return nil }
+        // Width alone cannot distinguish an open book from a landscape sheet.
+        guard let gutter else { return corners }
+        return singleLeaf(corners, gutter: gutter, aim: aim)
+    }
+
+    /// Finds a continuous dark binding in the 24 x 32 luminance grid. Text rows alone are
+    /// insufficient: the valley must persist through most of the middle of the page.
+    static func bindingFraction(_ samples: [UInt8]) -> CGFloat? {
+        guard samples.count == 24 * 32 else { return nil }
+        var winner: Int?
+        var bestScore = 15.0
+        for column in 6...17 {
+            var strongRows = 0
+            var score = 0.0
+            for row in 4..<28 {
+                let value = Double(samples[row * 24 + column])
+                let shoulders = (Double(samples[row * 24 + column - 3]) +
+                                 Double(samples[row * 24 + column + 3])) / 2
+                let difference = shoulders - value
+                if difference > 14 { strongRows += 1 }
+                score += difference / 24
+            }
+            if strongRows >= 17, score > bestScore { winner = column; bestScore = score }
+        }
+        return winner.map { (CGFloat($0) + 0.5) / 24 * 0.90 + 0.05 }
+    }
+}
+
 @MainActor
 public final class CameraScanner: ObservableObject {
     public let session = AVCaptureSession()
@@ -224,6 +297,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
     private var textFallbackUntil = -Double.infinity
     private var missingRectangleFrames = 0
     private var lastOutcome: AutoCaptureGate.Outcome?
+    private var captureRegion: ScannerCaptureRegion?
+    private var lockedCaptureRegion: ScannerCaptureRegion?
 
     init(session: AVCaptureSession, emit: @escaping (Event) -> Void) {
         self.session = session
@@ -236,6 +311,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             if activeToken != token {
                 activeToken = token
                 gate.reset()
+                captureRegion = nil
+                lockedCaptureRegion = nil
                 lastAnalyzedTime = -.infinity
                 lastTextCheckTime = -.infinity
                 textFallbackUntil = -.infinity
@@ -265,6 +342,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         analysisQueue.async { [self] in
             activeToken = nil
             gate.reset()
+            captureRegion = nil
+            lockedCaptureRegion = nil
             lastAnalyzedTime = -.infinity
             lastTextCheckTime = -.infinity
             textFallbackUntil = -.infinity
@@ -283,6 +362,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             autoEnabled = enabled
             if !enabled {
                 gate.pause()
+                captureRegion = nil
                 lastOutcome = nil
                 emit(.outline(nil))
             }
@@ -304,6 +384,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         analysisQueue.async { [self] in
             scansSpread = enabled
             gate.reset()
+            captureRegion = nil
             lastTextCheckTime = -.infinity
             textFallbackUntil = -.infinity
             missingRectangleFrames = 0
@@ -318,6 +399,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             frameOrientation = orientation
             // Keep the last captured fingerprint, but require a fresh stable view after rotation.
             gate.pause()
+            captureRegion = nil
             lastTextCheckTime = -.infinity
             textFallbackUntil = -.infinity
             missingRectangleFrames = 0
@@ -330,12 +412,17 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         analysisQueue.async { [self] in
             guard !storageBusy else { return }
             guard let token = activeToken else { return }
+            guard let region = captureRegion,
+                  ProcessInfo.processInfo.systemUptime - region.timestamp < 0.6 else {
+                emit(.status(scansSpread ? "请先让绿框完整框住书页" : "请将取景中心对准书脊一侧的单页"))
+                return
+            }
             guard gate.beginManualCapture(at: ProcessInfo.processInfo.systemUptime) else {
                 emit(.status("请稍候，每次扫描后至少间隔 1 秒"))
                 return
             }
             emit(.status("正在扫描"))
-            requestPhoto(scansSpread: scansSpread, token: token, forceFullFrame: false,
+            requestPhoto(scansSpread: scansSpread, token: token, region: region,
                          orientation: frameOrientation)
         }
     }
@@ -390,6 +477,11 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             photoOutput.maxPhotoDimensions = selected
         }
         photoOutput.maxPhotoQualityPrioritization = .balanced
+        for output in [videoOutput as AVCaptureOutput, photoOutput as AVCaptureOutput] {
+            if let connection = output.connection(with: .video), connection.isVideoStabilizationSupported {
+                connection.preferredVideoStabilizationMode = .off
+            }
+        }
 
         try camera.lockForConfiguration()
         if camera.isFocusModeSupported(.continuousAutoFocus) {
@@ -409,28 +501,29 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         from connection: AVCaptureConnection
     ) {
         guard let token = activeToken else { return }
-        guard autoEnabled else { return }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         // Photo callbacks and video observations must share the same monotonic time base.
         let timestamp = ProcessInfo.processInfo.systemUptime
         guard timestamp.isFinite else { return }
         if timestamp < lastAnalyzedTime {
             gate.reset()
+            captureRegion = nil
             lastAnalyzedTime = -.infinity
         }
-        guard timestamp - lastAnalyzedTime >= 0.10 else { return }
+        guard timestamp - lastAnalyzedTime >= (autoEnabled ? 0.10 : 0.25) else { return }
         lastAnalyzedTime = timestamp
         let orientation = frameOrientation
 
         let request = VNDetectRectanglesRequest()
-        request.maximumObservations = scansSpread ? 4 : 1
+        request.maximumObservations = 8
         request.minimumConfidence = 0.65
         request.minimumSize = scansSpread ? 0.16 : 0.20
         request.minimumAspectRatio = 0.25
         request.quadratureTolerance = 30
 
         var frame: AutoCaptureGate.Observation?
-        var usedTextFallback = false
+        let orientedAspect = orientation.orientedAspect(rawWidth: CVPixelBufferGetWidth(pixelBuffer),
+                                                        rawHeight: CVPixelBufferGetHeight(pixelBuffer))
         do {
             let handler = VNImageRequestHandler(
                 cvPixelBuffer: pixelBuffer,
@@ -438,12 +531,9 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 options: [:]
             )
             try handler.perform([request])
-            let orientedAspect = orientation.orientedAspect(
-                rawWidth: CVPixelBufferGetWidth(pixelBuffer),
-                rawHeight: CVPixelBufferGetHeight(pixelBuffer)
-            )
             if let selection = selectPage(request.results ?? [], scansSpread: scansSpread,
-                                          imageAspect: orientedAspect) {
+                                          imageAspect: orientedAspect, pixelBuffer: pixelBuffer,
+                                          orientation: orientation) {
                 let corners = selection.corners
                 if let fingerprint = pageFingerprint(pixelBuffer: pixelBuffer, corners: corners,
                                                      orientation: orientation) {
@@ -451,7 +541,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 }
             }
             missingRectangleFrames = frame == nil ? missingRectangleFrames + 1 : 0
-            if frame == nil {
+            if frame == nil && scansSpread {
                 if missingRectangleFrames >= 2 && timestamp - lastTextCheckTime >= 0.9 {
                     lastTextCheckTime = timestamp
                     let textRequest = VNRecognizeTextRequest()
@@ -477,7 +567,6 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                                                          orientation: orientation) {
                         frame = .init(timestamp: timestamp, corners: fullFrame,
                                       fingerprint: fingerprint)
-                        usedTextFallback = true
                     }
                 }
             }
@@ -485,7 +574,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             // A failed frame can be retried on the next analysis interval.
         }
 
-        emit(.outline(frame?.corners))
+        captureRegion = frame.map { ScannerCaptureRegion(corners: $0.corners, videoAspect: orientedAspect, timestamp: timestamp) }
+        emit(.outline(lockedCaptureRegion?.corners ?? frame?.corners))
         let outcome = gate.observe(frame, autoEnabled: autoEnabled && !storageBusy)
         if outcome != lastOutcome {
             lastOutcome = outcome
@@ -494,7 +584,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 message = "正在保存扫描页"
             } else {
                 switch outcome {
-                case .searching: message = "将书页放入取景框"
+                case .searching: message = scansSpread ? "将书页放入取景框" : "请将取景中心对准书脊一侧的单页"
                 case .holdStill: message = "保持书页稳定"
                 case .waitingForTurn: message = autoEnabled ? "已扫描，翻页继续" : "扫描已暂停"
                 case .capturing, .captureNow: message = "正在扫描"
@@ -503,25 +593,26 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             }
             emit(.status(message))
         }
-        if outcome == .captureNow {
-            requestPhoto(scansSpread: scansSpread, token: token,
-                         forceFullFrame: usedTextFallback, orientation: orientation)
+        if outcome == .captureNow, let region = captureRegion {
+            requestPhoto(scansSpread: scansSpread, token: token, region: region, orientation: orientation)
         }
     }
 
     private func requestPhoto(
         scansSpread: Bool,
         token: UUID,
-        forceFullFrame: Bool,
+        region: ScannerCaptureRegion,
         orientation: ScannerFrameOrientation
     ) {
+        lockedCaptureRegion = region
+        emit(.outline(region.corners))
         emit(.capturing(true, token))
         sessionQueue.async { [self] in
             let requestID = UUID()
             guard session.isRunning else {
                 finishPhoto(data: nil, error: ScannerError.sessionStopped,
                             scansSpread: scansSpread, token: token, requestID: requestID,
-                            forceFullFrame: forceFullFrame)
+                            region: region)
                 return
             }
             if let connection = photoOutput.connection(with: .video),
@@ -534,7 +625,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             let photoDelegate = PhotoCaptureDelegate { [weak self] data, error in
                 self?.finishPhoto(data: data, error: error,
                                   scansSpread: scansSpread, token: token, requestID: requestID,
-                                  forceFullFrame: forceFullFrame)
+                                  region: region)
             }
             activePhotoDelegates[requestID] = photoDelegate
             photoOutput.capturePhoto(with: settings, delegate: photoDelegate)
@@ -543,16 +634,17 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
 
     private func finishPhoto(
         data: Data?, error: Error?, scansSpread: Bool, token: UUID, requestID: UUID,
-        forceFullFrame: Bool
+        region: ScannerCaptureRegion
     ) {
         sessionQueue.async { [self] in activePhotoDelegates.removeValue(forKey: requestID) }
         processingQueue.async { [self] in
             let result = data.flatMap {
                 correctedPage(from: $0, scansSpread: scansSpread,
-                              forceFullFrame: forceFullFrame)
+                              region: region)
             }
             analysisQueue.async { [self] in
                 guard activeToken == token else { return }
+                lockedCaptureRegion = nil
                 gate.finishCapture(success: result != nil && error == nil,
                                    at: ProcessInfo.processInfo.systemUptime)
                 if let result, error == nil {
@@ -572,75 +664,60 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
     }
 
     private func correctedPage(
-        from data: Data,
-        scansSpread: Bool,
-        forceFullFrame: Bool
+        from data: Data, scansSpread: Bool, region: ScannerCaptureRegion
     ) -> (image: UIImage, confirmedSpread: Bool)? {
-        guard let source = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
-            return UIImage(data: data).map { (image: $0, confirmedSpread: scansSpread) }
+        guard let source = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
+        let extent = source.extent
+        let corners = ScannerCropGeometry.photoCorners(region.corners, videoAspect: region.videoAspect,
+                                                        photoAspect: extent.width / extent.height)
+        guard corners.count == 4 else { return nil }
+        func point(_ value: CGPoint) -> CIVector {
+            CIVector(x: extent.minX + value.x * extent.width, y: extent.minY + value.y * extent.height)
         }
-
-        // Preserve both leaves until storage normalizes text direction. A sideways book can
-        // look like a single rectangle here; cropping it first used to lose/interleave a page.
-        if scansSpread || forceFullFrame {
-            if let cgImage = ciContext.createCGImage(source, from: source.extent) {
-                return (UIImage(cgImage: cgImage, scale: 1, orientation: .up), scansSpread)
-            }
-            return UIImage(data: data).map { (image: $0, confirmedSpread: scansSpread) }
-        }
-
-        let request = VNDetectRectanglesRequest()
-        request.maximumObservations = scansSpread ? 4 : 1
-        request.minimumConfidence = 0.65
-        request.minimumSize = 0.16
-        request.minimumAspectRatio = 0.25
-        request.quadratureTolerance = 30
-        do {
-            try VNImageRequestHandler(ciImage: source, options: [:]).perform([request])
-            if let selection = selectPage(request.results ?? [], scansSpread: scansSpread,
-                                          imageAspect: source.extent.width / source.extent.height),
-               selection.shouldCrop {
-                let corners = selection.corners
-                let extent = source.extent
-                func pixelPoint(_ point: CGPoint) -> CIVector {
-                    CIVector(x: extent.minX + point.x * extent.width,
-                             y: extent.minY + point.y * extent.height)
-                }
-                let filter = CIFilter(name: "CIPerspectiveCorrection", parameters: [
-                    kCIInputImageKey: source,
-                    "inputTopLeft": pixelPoint(corners[0]),
-                    "inputTopRight": pixelPoint(corners[1]),
-                    "inputBottomRight": pixelPoint(corners[2]),
-                    "inputBottomLeft": pixelPoint(corners[3])
-                ])
-                if let output = filter?.outputImage,
-                   output.extent.width > 100,
-                   output.extent.height > 100,
-                   let cgImage = ciContext.createCGImage(output, from: output.extent) {
-                    return (UIImage(cgImage: cgImage, scale: 1, orientation: .up),
-                            selection.confirmedSpread)
-                }
-            }
-        } catch {
-            // Keep the full resolution image when a page edge cannot be found.
-        }
-        if let cgImage = ciContext.createCGImage(source, from: source.extent) {
-            return (UIImage(cgImage: cgImage, scale: 1, orientation: .up), false)
-        }
-        return UIImage(data: data).map { (image: $0, confirmedSpread: false) }
+        let filter = CIFilter(name: "CIPerspectiveCorrection", parameters: [
+            kCIInputImageKey: source,
+            "inputTopLeft": point(corners[0]), "inputTopRight": point(corners[1]),
+            "inputBottomRight": point(corners[2]), "inputBottomLeft": point(corners[3])
+        ])
+        guard let output = filter?.outputImage, output.extent.width > 100, output.extent.height > 100,
+              let bitmap = ciContext.createCGImage(output, from: output.extent) else { return nil }
+        return (UIImage(cgImage: bitmap), scansSpread)
     }
 
     private func selectPage(
         _ rectangles: [VNRectangleObservation],
         scansSpread: Bool,
-        imageAspect: CGFloat
+        imageAspect: CGFloat,
+        pixelBuffer: CVPixelBuffer,
+        orientation: ScannerFrameOrientation
     ) -> (corners: [CGPoint], shouldCrop: Bool, confirmedSpread: Bool)? {
-        guard let first = rectangles.first else { return nil }
+        guard !rectangles.isEmpty else { return nil }
         func corners(_ rectangle: VNRectangleObservation) -> [CGPoint] {
             [rectangle.topLeft, rectangle.topRight,
              rectangle.bottomRight, rectangle.bottomLeft]
         }
-        guard scansSpread else { return (corners(first), true, false) }
+        guard scansSpread else {
+            let center = CGPoint(x: 0.5, y: 0.5)
+            let leaves = rectangles.filter {
+                let box = $0.boundingBox
+                return box.insetBy(dx: box.width * 0.065, dy: box.height * 0.04).contains(center)
+                    && box.width * imageAspect / box.height <= 1.15
+                    && box.width * box.height >= 0.12
+            }
+            if let leaf = leaves.max(by: {
+                $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height
+            }) { return (corners(leaf), true, false) }
+            if let book = rectangles.filter({ $0.boundingBox.contains(center) }).max(by: {
+                $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height
+            }) {
+                let values = pageFingerprint(pixelBuffer: pixelBuffer, corners: corners(book), orientation: orientation)
+                let gutter = values.flatMap { ScannerCropGeometry.bindingFraction($0) }
+                if let region = ScannerCropGeometry.singlePageRegion(corners(book), gutter: gutter) {
+                    return (region, true, false)
+                }
+            }
+            return nil
+        }
 
         var bestPair: (corners: [CGPoint], score: CGFloat)?
         for i in rectangles.indices {

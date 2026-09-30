@@ -94,8 +94,8 @@ struct ContentView: View {
     var body: some View {
         presentedScanner
             .confirmationDialog("完成扫描", isPresented: $showingFinishOptions, titleVisibility: .visible) {
-                Button("预览纯文字 PDF · A4") { finishScanAndPreview(.a4) }
-                Button("预览纯文字 PDF · A5") { finishScanAndPreview(.a5) }
+                Button("预览原排版文字 PDF · A4") { finishScanAndPreview(.a4) }
+                Button("预览原排版文字 PDF · A5") { finishScanAndPreview(.a5) }
                 Button("预览扫描图片 PDF · A4") { finishScanAndPreview(.a4, content: .originalImage) }
                 Button("预览裁剪拼接长图") { beginExportPreview(.stitchedImages) }
                 Button("预览裁剪后的逐页图片") { beginExportPreview(.pageImages) }
@@ -623,7 +623,7 @@ private struct PDFPreviewSheet: View {
     var body: some View {
         NavigationStack {
             PDFPageView(url: item.url)
-                .navigationTitle("\(item.content == .text ? "纯文字" : "扫描图片") PDF · \(item.paper.rawValue)")
+                .navigationTitle("\(item.content == .text ? "原排版文字" : "扫描图片") PDF · \(item.paper.rawValue)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
