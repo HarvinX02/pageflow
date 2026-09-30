@@ -9,15 +9,15 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
 
-## Latest validated version: 0.1.0 (13)
+## Latest validated version: 0.1.0 (16)
 
-The previous five changes and all three enhancement rounds passed [GitHub Actions build 13](https://github.com/HarvinX02/pageflow-ios/actions/runs/36709963084): **91 simulator tests, zero failures**, successful Debug compilation, signed Release archive, IPA export and TestFlight upload. Validated code: `b4d760e`. This is the last validated release; it does not validate the new changes below.
+All five fixes passed [GitHub Actions build 16](https://github.com/HarvinX02/pageflow-ios/actions/runs/36717734290): **115 simulator tests, zero failures**, successful Debug compilation, Release archive, signed App Store IPA export and TestFlight upload. Validated commit: `71c7bb5`. Update to `0.1.0 (16)` after Apple processing completes. Subsequent documentation commits record results and examples without changing the tested app code.
 
-Tests cover shared originals, recoverable crop versions, line correction, original-layout text PDF, photo/PDF imports, damaged-backup rejection and restored page order. Real-iPhone latency, difficult lighting, thick-book gutters, misses/duplicates and OCR accuracy still need physical-device measurements. Algorithm thresholds are not presented as measured capture speed.
+Tests cover regional OCR, stability and turn decisions on rendered text pages, exposure counterexamples, gravity orientation, PDF glyph proportions and column boundaries, plus originals, crops, correction, imports, backups and recovery. The bilingual PDF sample was visually checked. Real-iPhone latency, difficult lighting, thick-book gutters, misses/duplicates and OCR accuracy still need physical-device measurements. Algorithm thresholds are not measured capture speed.
 
 ## Current fixes: recognition, stable capture, orientation, visibility, and typography
 
-**Status: implementation and regression tests are in the working tree; cloud compilation, tests, signed upload, and physical-device results are pending.** Continuous page turns, the one-second interval after successful capture, green-outline crops, retained originals, recycle-bin protection, and text PDF/TXT page order remain in place.
+**Status: build 16 passed and was uploaded to TestFlight.** Continuous page turns, the one-second interval after successful capture, green-outline crops, retained originals, recycle-bin protection, and text PDF/TXT page order remain in place. Physical-device results still need checking.
 
 | User problem | Implementation and principle | Limits |
 | --- | --- | --- |
@@ -162,6 +162,8 @@ TXT groups geometric rows, estimates monospaced character units for indentation,
 
 Line correction retains its box and exports at the same location. Free-form whole-page editing cannot reliably map text back to old boxes: it uses the current text and explicit line breaks on the corresponding page, resizing text to fit instead of exporting stale OCR. PDFKit provides an in-app preview and the share sheet opens only after Export.
 
+[Exported PDF example](docs/examples/text-layout-preview.pdf) · [Image preview](docs/examples/text-layout-preview.png). XCTest generated this sample through the production exporter. Its bilingual body text, headings and columns were visually checked. The content is synthetic and contains no user photos; it validates rendering rather than OCR accuracy on real books.
+
 ### Cropped images, image PDF, and stitched images
 
 Image PDF places each saved scan on a paper page, preserving illustrations and layout. Separate-image export copies JPEGs in the current page order. Stitching arranges pages vertically on a 1242-pixel-wide canvas with proportional scaling and 16-pixel gaps. Each segment is at most 14000 pixels tall, about 17.4 megapixels; longer documents produce multiple segments. ImageIO decodes source images at the needed output size instead of allocating one unbounded book-sized bitmap. This is page cropping and stacking, not curved-page unwarping or panoramic blending.
@@ -227,7 +229,7 @@ GitHub Actions validates Swift compilation, simulator tests, and release configu
 
 This iteration also checks ten uninterrupted page turns; the one-second interval for automatic/manual capture; changed amounts not excluded as duplicates; isolated footers versus multiline footnotes; subset restore order after restarting; image output despite OCR failure; and bounded multi-segment stitching. Tests use authored text and synthetic images, not personal book photos from the user. The workflow retains `PageFlow-test-diagnostics` logs and xcresult for 14 days to support troubleshooting from Windows.
 
-This iteration adds checks for gravity hysteresis/manual orientation, sampling under tiny shifts, short outline loss, regional mapping and missing-row deduplication, numeric disagreements, stable body size, heading levels, actual PDF glyph proportions and column boundaries. The synthetic bilingual `PageFlow-Typography-Review.pdf` and PNG are retained as XCTest attachments for visual review after cloud testing. Current status is code/tests written and static checks completed; this iteration's cloud result is pending.
+This iteration adds checks for gravity hysteresis/manual orientation, sampling under tiny shifts, short outline loss, regional mapping and missing-row deduplication, numeric disagreements, stable body size, heading levels, actual PDF glyph proportions and column boundaries. All 115 tests passed in build 16. The synthetic bilingual `PageFlow-Typography-Review.pdf` and PNG are XCTest attachments; body text, headings and columns were visually checked, and examples are saved under `docs/examples/`. Camera alignment, sustained speed and real-page OCR error rates still need device validation.
 
 ## Documentation rule for every iteration
 
@@ -242,6 +244,8 @@ README is the primary record of features, principles, and validation. Every func
 ## Windows, TestFlight, and App Store release
 
 Windows can edit, commit, and push this project. GitHub Actions macOS runners build, test, sign, and upload to TestFlight. The workflow is [.github/workflows/ios-testflight.yml](.github/workflows/ios-testflight.yml). Required secrets are `APPLE_TEAM_ID`, `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, and `APP_STORE_CONNECT_API_KEY_P8`. Do not store them in the repository or documentation.
+
+Hosted runners do not retain private signing keys. Automatically signing each intermediate archive created development certificates until build 15 reached Apple's limit. The workflow now sets `CODE_SIGNING_ALLOWED=NO` only during archiving, then retains automatic signing, teamID and API authentication at App Store export so Xcode signs the distribution package. Build 16 validated archiving, signed export and upload; the final IPA is signed and no existing certificates were revoked. This applies to the current project without additional entitlements; review exported capabilities when adding features such as push notifications or iCloud.
 
 TestFlight is for testing and does not make an app searchable in the App Store. For public release, select a processed build in App Store Connect; complete store name, description, keywords, category, privacy-policy URL, support URL, screenshots, app icon, age rating, App Privacy answers, and export-compliance details; create an App Store version, select its build, complete App Review information, then choose **Add for Review / Submit for Review**. Users can search and download only after review approval and manual or automatic release.
 

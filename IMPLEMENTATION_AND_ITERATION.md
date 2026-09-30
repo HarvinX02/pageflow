@@ -2,9 +2,11 @@
 
 本文保留迭代历史；当前完整功能与参数以 [中文 README](README.md) / [English README](README.en.md) 为准。项目只做书页与文件扫描，暂不涉及宠物功能。Windows 用于修改代码，GitHub Actions 的 macOS 运行器负责 iOS 编译、测试和 TestFlight 上传。下面旧章节保留当时状态，不应将旧版永久删除等行为理解为当前实现。
 
-## 本轮：五项真机反馈的修复（待云端验证）
+## 本轮：五项真机反馈的修复（构建16已上传）
 
-本轮针对“识别仍出错、稳定很久不采集、系统旋转锁定后不能横扫、竖屏工具栏挡视野、原文排版字体混乱”继续修改。上一已验证版本为 `0.1.0 (13)`，本轮尚未记录新的构建号、提交和测试结果。Windows端完成实现、测试编写与静态检查，不等于已运行Xcode或已测真机性能。
+本轮针对“识别仍出错、稳定很久不采集、系统旋转锁定后不能横扫、竖屏工具栏挡视野、原文排版字体混乱”继续修改。提交`71c7bb5`已通过[构建16](https://github.com/HarvinX02/pageflow-ios/actions/runs/36717734290)：115项模拟器测试零失败、Release归档、App Store签名IPA导出和TestFlight上传成功，版本`0.1.0 (16)`。Windows完成静态检查，GitHub macOS完成Xcode测试；真机效果仍需复测。
+
+构建14发现新增测试的Swift类型推断歧义，已用明确的数组返回类型修复；构建15的115项测试全部通过，但自动签名归档触及开发证书数量上限。构建16将中间归档设为不签名，App Store导出阶段使用原有自动签名和API认证，成功生成签名IPA并上传，没有撤销现有证书。临时runner无需反复创建开发证书；未来增加特殊entitlements时需检查导出的权限。
 
 | 用户反馈 | 修改模块与方法 | 验收与边界 |
 | --- | --- | --- |
@@ -38,11 +40,11 @@
 2. 竖向取景时点顶部下箭头收起工具栏，上箭头展开；扫描无需重新开始。
 3. 在页面的对照/逐行校对中检查候选、数字和恢复的漏行。批量“重新整理本任务文字”保护手工编辑；确认单页重识别会覆盖该页文字。
 4. “完成 → 预览原排版文字PDF”检查正文一致性、标题、页边与栏位置，再分享；纯文字输出不会嵌入扫描底图。
-5. 云端执行新增方向/指纹/短暂丢框/局部OCR/字体度量与列边界测试，并查看XCTest附件`PageFlow-Typography-Review.pdf`及PNG。随后在真机分别用旋转锁定、横竖切换、连续10页与100页、大/小字和双栏样本复测。云验证和实测结果待补。
+5. 云端115项测试已通过，已视觉检查XCTest导出的[中英文PDF样张](docs/examples/text-layout-preview.pdf)及[PNG](docs/examples/text-layout-preview.png)：正文、标题与双栏正常，字形不被拉伸。随后在真机分别用旋转锁定、横竖切换、连续10页与100页、大/小字和双栏样本复测；目前不承诺真实OCR零错误或固定采集延迟。
 
-English summary: This pending iteration adds actual regional OCR crops with conservative missing-row recovery, area-averaged fingerprints and sustained turn evidence, gravity/manual orientation under rotation lock, collapsible portrait controls, and page-level typography without glyph stretching. Existing cooldown, continuous scanning, green-outline cropping, text-only page order, manual edits, originals and recycle protection remain. See [README.en.md](README.en.md) for equivalent implementation details. Build 13 below is the previous verified release, not this iteration's result.
+English summary: Build 16 (`71c7bb5`) passed 115 simulator tests, signed distribution export and TestFlight upload. The iteration adds actual regional OCR crops, conservative missing-row recovery, area-averaged fingerprints and sustained turn evidence, gravity/manual orientation under rotation lock, collapsible portrait controls, and page-level typography without glyph stretching. Bilingual sample output was visually checked. Existing cooldown, continuous scanning, green-outline cropping, text-only page order, manual edits, originals and recycle protection remain. Physical-device accuracy and speed still need validation. See [README.en.md](README.en.md) for equivalent details.
 
-## 最新验证版本：0.1.0（13）
+## 上一验证版本：0.1.0（13）
 
 上一轮五项修改与三轮增强已通过[GitHub Actions 构建13](https://github.com/HarvinX02/pageflow-ios/actions/runs/36709963084)：**91项模拟器测试，0失败**；Debug编译、Release签名归档、IPA导出及TestFlight上传均成功。验证代码为`b4d760e`。此处保留上一轮验证记录，不代表本轮新增代码已通过验证。
 
