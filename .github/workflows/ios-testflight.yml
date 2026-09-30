@@ -115,7 +115,10 @@ jobs:
           </plist>
           EOF
 
-      - name: Archive signed iPhone app
+      # Each hosted runner starts without a development private key. Signing the
+      # intermediate archive creates another development certificate on every run.
+      # Sign the App Store package at export instead, using Xcode cloud signing.
+      - name: Archive iPhone app for distribution signing
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -125,12 +128,9 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/PageFlow.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$APP_STORE_CONNECT_KEY_PATH" \
-            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO \
             archive
 
       - name: Export App Store package
