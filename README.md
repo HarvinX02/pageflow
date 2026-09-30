@@ -25,7 +25,7 @@
 
 本次针对横向书页 OCR 混排、页眉页脚进入正文、连续重扫、图片导出和误删恢复进行修改。每次成功采集后至少等待 **1 秒**，期间继续观察翻页，间隔结束自动处理新页；无需重新点开始。
 
-本轮代码已补充状态机、OCR、图片拆分及回收站测试。Windows 本地已检查差异与工程引用；本轮 Xcode 编译和模拟器结果以 [TestFlight 工作流](https://github.com/HarvinX02/pageflow-ios/actions/workflows/ios-testflight.yml) 为准。实际书籍、遮挡和光照仍需真机验证。
+本轮已通过 [GitHub Actions 构建 11](https://github.com/HarvinX02/pageflow-ios/actions/runs/36696664484)：Xcode 编译、46项模拟器测试（0失败）、签名归档、IPA导出及TestFlight上传全部成功。验证的代码提交为 `e44811c`，上传版本为 `0.1.0 (11)`；Apple处理完成后可在TestFlight更新。实际书籍、遮挡和光照仍需真机验证。
 
 云端编译发现页面列表的 SwiftUI 表达式过长后，已将列表、行、工具栏、确认框和提示框拆成独立视图，降低类型推断复杂度，保留操作行为。
 

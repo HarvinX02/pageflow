@@ -25,7 +25,7 @@ PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scan
 
 This iteration addresses sideways/spread OCR ordering, headers and footers inside body text, repeated capture, image exports, and recovery. Every successful photo starts a **one-second minimum interval**. Page-turn observations continue during that interval and automatic capture resumes without another Start tap.
 
-State-machine, OCR, split-geometry, and recycle-bin tests have been added. Windows checks cover diffs and project references; Xcode compilation and simulator results are recorded in the [TestFlight workflow](https://github.com/HarvinX02/pageflow-ios/actions/workflows/ios-testflight.yml). Real books, hand occlusion, and lighting still require physical-device validation.
+[GitHub Actions build 11](https://github.com/HarvinX02/pageflow-ios/actions/runs/36696664484) passed Xcode compilation, all 46 simulator tests (zero failures), signed archiving, IPA export, and TestFlight upload. The validated code commit is `e44811c`; the uploaded version is `0.1.0 (11)`, available for updating after Apple finishes processing. Real books, hand occlusion, and lighting still require physical-device validation.
 
 Cloud compilation exposed an oversized SwiftUI expression in the page list. The list, rows, toolbar, confirmations, and alerts have been separated into views to reduce type-inference complexity while preserving behavior.
 
