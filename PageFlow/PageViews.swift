@@ -171,163 +171,187 @@ struct PageListView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(library.activePages) { page in
-                    if selectingPages {
-                        Button {
-                            if selectedPageIDs.contains(page.id) {
-                                selectedPageIDs.remove(page.id)
-                            } else {
-                                selectedPageIDs.insert(page.id)
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: selectedPageIDs.contains(page.id)
-                                      ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 22))
-                                    .foregroundStyle(selectedPageIDs.contains(page.id)
-                                                     ? Color.accentColor : Color.secondary)
-                                pageRow(for: page)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .deleteDisabled(true)
-                        .accessibilityLabel("第 \((library.activePages.firstIndex(of: page) ?? 0) + 1) 页，\(selectedPageIDs.contains(page.id) ? "已选择" : "未选择")")
-                    } else {
-                        NavigationLink {
-                            PageDetailView(pageID: page.id)
-                        } label: {
-                            pageRow(for: page)
-                        }
-                    }
-                }
-                .onDelete { offsets in
-                    guard !selectingPages else { return }
-                    do { try library.removePages(Set(offsets.map { library.activePages[$0].id })) }
-                    catch { errorMessage = error.localizedDescription }
-                }
-                .onMove { source, destination in
-                    guard !selectingPages else { return }
-                    do { try library.movePages(fromOffsets: source, toOffset: destination) }
-                    catch { errorMessage = error.localizedDescription }
-                }
-            }
-            .environment(\.editMode, $editMode)
-            .overlay {
-                if library.activePages.isEmpty {
-                    ContentUnavailableView("暂无扫描页", systemImage: "doc.viewfinder")
-                }
-            }
-            .navigationTitle(library.activeDocument?.title ?? "扫描页面")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(selectingPages ? "取消" : "完成") {
-                        if selectingPages { endSelection() }
-                        else if editMode == .active { editMode = .inactive }
-                        else { dismiss() }
-                    }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if selectingPages {
-                        Button(allPagesSelected ? "取消全选" : "全选") {
-                            if allPagesSelected {
-                                selectedPageIDs.removeAll()
-                            } else {
-                                selectedPageIDs = Set(library.activePages.map(\.id))
-                            }
-                        }
-                        .disabled(library.activePages.isEmpty)
-                    } else {
-                        Menu {
-                            Button("回收站 · \(library.recycledItems.count) 页", systemImage: "arrow.uturn.backward.circle") {
-                                showingRecycleBin = true
-                            }
-                            Button("重新整理本任务文字", systemImage: "text.viewfinder") {
-                                showingReprocessConfirmation = true
-                            }
-                            .disabled(library.activePages.isEmpty || library.pendingCaptureCount > 0 || library.runningOCRCount > 0)
-                            Divider()
-                            Button("批量去除水印文字", systemImage: "minus.circle") {
-                                watermarkPhrase = library.activeDocument?.watermarkText ?? ""
-                                showingWatermarkRemoval = true
-                            }
-                            if library.activeDocument?.watermarkText != nil {
-                                Button("停止水印过滤", systemImage: "xmark.circle") {
-                                    library.clearWatermarkText()
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                        }
-                        .accessibilityLabel("扫描文字操作")
-                        Button("选择") {
-                            editMode = .inactive
-                            selectingPages = true
-                        }
-                            .disabled(library.activePages.isEmpty)
-                        Button {
-                            editMode = editMode == .active ? .inactive : .active
-                        } label: {
-                            Image(systemName: "arrow.up.arrow.down")
-                        }
-                        .accessibilityLabel(editMode == .active ? "结束排序" : "排序页面")
-                        .tint(editMode == .active ? .green : .primary)
-                        .disabled(library.activePages.isEmpty)
-                    }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    if selectingPages {
-                        Button(role: .destructive) {
-                            showingDeleteConfirmation = true
-                        } label: {
-                            Label("删除 \(selectedPageIDs.count) 页", systemImage: "trash")
-                        }
-                        .disabled(selectedPageIDs.isEmpty)
-                    }
-                }
-            }
-            .confirmationDialog("删除所选的 \(selectedPageIDs.count) 页？",
-                                isPresented: $showingDeleteConfirmation) {
-                Button("删除 \(selectedPageIDs.count) 页", role: .destructive) {
-                    do {
-                        try library.removePages(selectedPageIDs)
-                        endSelection()
-                    } catch {
-                        errorMessage = error.localizedDescription
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("所选页面会移入回收站，可以恢复。")
-            }
-            .sheet(isPresented: $showingRecycleBin) {
-                RecycleBinView().environmentObject(library)
-            }
-            .confirmationDialog("重新识别并整理本任务文字？", isPresented: $showingReprocessConfirmation,
-                                titleVisibility: .visible) {
-                Button("重新整理") { library.reprocessActiveDocumentOCR() }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("将按页面阅读顺序重新识别，整理段落并过滤重复页眉页脚。自动识别的文字会更新，手动校对过的文字会保留。")
-            }
-            .alert("批量去除水印文字", isPresented: $showingWatermarkRemoval) {
-                TextField("输入水印文字", text: $watermarkPhrase)
-                Button("去除") { library.removeWatermarkText(watermarkPhrase) }
-                Button("取消", role: .cancel) {}
-            }
-            .alert("操作未完成", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("好", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
+            listWithAlerts
             .onChange(of: library.activeDocumentID) { _, _ in endSelection() }
             .onChange(of: library.activePages.map(\.id)) { _, pageIDs in
                 selectedPageIDs.formIntersection(Set(pageIDs))
             }
+        }
+    }
+
+    private var pageList: some View {
+        List {
+            ForEach(library.activePages) { page in
+                pageEntry(for: page)
+            }
+            .onDelete { offsets in
+                guard !selectingPages else { return }
+                do { try library.removePages(Set(offsets.map { library.activePages[$0].id })) }
+                catch { errorMessage = error.localizedDescription }
+            }
+            .onMove { source, destination in
+                guard !selectingPages else { return }
+                do { try library.movePages(fromOffsets: source, toOffset: destination) }
+                catch { errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pageEntry(for page: ScanPage) -> some View {
+        if selectingPages {
+            Button {
+                if selectedPageIDs.contains(page.id) {
+                    selectedPageIDs.remove(page.id)
+                } else {
+                    selectedPageIDs.insert(page.id)
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: selectedPageIDs.contains(page.id)
+                          ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22))
+                        .foregroundStyle(selectedPageIDs.contains(page.id)
+                                         ? Color.accentColor : Color.secondary)
+                    pageRow(for: page)
+                }
+            }
+            .buttonStyle(.plain)
+            .deleteDisabled(true)
+            .accessibilityLabel("第 \((library.activePages.firstIndex(of: page) ?? 0) + 1) 页，\(selectedPageIDs.contains(page.id) ? "已选择" : "未选择")")
+        } else {
+            NavigationLink {
+                PageDetailView(pageID: page.id)
+            } label: {
+                pageRow(for: page)
+            }
+        }
+    }
+
+    private var configuredList: some View {
+        pageList
+        .environment(\.editMode, $editMode)
+        .overlay {
+            if library.activePages.isEmpty {
+                ContentUnavailableView("暂无扫描页", systemImage: "doc.viewfinder")
+            }
+        }
+        .navigationTitle(library.activeDocument?.title ?? "扫描页面")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { pageToolbar }
+    }
+
+    @ToolbarContentBuilder
+    private var pageToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button(selectingPages ? "取消" : "完成") {
+                if selectingPages { endSelection() }
+                else if editMode == .active { editMode = .inactive }
+                else { dismiss() }
+            }
+        }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if selectingPages {
+                Button(allPagesSelected ? "取消全选" : "全选") {
+                    if allPagesSelected {
+                        selectedPageIDs.removeAll()
+                    } else {
+                        selectedPageIDs = Set(library.activePages.map(\.id))
+                    }
+                }
+                .disabled(library.activePages.isEmpty)
+            } else {
+                Menu {
+                    Button("回收站 · \(library.recycledItems.count) 页", systemImage: "arrow.uturn.backward.circle") {
+                        showingRecycleBin = true
+                    }
+                    Button("重新整理本任务文字", systemImage: "text.viewfinder") {
+                        showingReprocessConfirmation = true
+                    }
+                    .disabled(library.activePages.isEmpty || library.pendingCaptureCount > 0 || library.runningOCRCount > 0)
+                    Divider()
+                    Button("批量去除水印文字", systemImage: "minus.circle") {
+                        watermarkPhrase = library.activeDocument?.watermarkText ?? ""
+                        showingWatermarkRemoval = true
+                    }
+                    if library.activeDocument?.watermarkText != nil {
+                        Button("停止水印过滤", systemImage: "xmark.circle") {
+                            library.clearWatermarkText()
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("扫描文字操作")
+                Button("选择") {
+                    editMode = .inactive
+                    selectingPages = true
+                }
+                    .disabled(library.activePages.isEmpty)
+                Button {
+                    editMode = editMode == .active ? .inactive : .active
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+                .accessibilityLabel(editMode == .active ? "结束排序" : "排序页面")
+                .tint(editMode == .active ? .green : .primary)
+                .disabled(library.activePages.isEmpty)
+            }
+        }
+        ToolbarItem(placement: .bottomBar) {
+            if selectingPages {
+                Button(role: .destructive) {
+                    showingDeleteConfirmation = true
+                } label: {
+                    Label("删除 \(selectedPageIDs.count) 页", systemImage: "trash")
+                }
+                .disabled(selectedPageIDs.isEmpty)
+            }
+        }
+    }
+
+    private var listWithConfirmations: some View {
+        configuredList
+        .confirmationDialog("删除所选的 \(selectedPageIDs.count) 页？",
+                            isPresented: $showingDeleteConfirmation) {
+            Button("删除 \(selectedPageIDs.count) 页", role: .destructive) {
+                do {
+                    try library.removePages(selectedPageIDs)
+                    endSelection()
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("所选页面会移入回收站，可以恢复。")
+        }
+        .sheet(isPresented: $showingRecycleBin) {
+            RecycleBinView().environmentObject(library)
+        }
+        .confirmationDialog("重新识别并整理本任务文字？", isPresented: $showingReprocessConfirmation,
+                            titleVisibility: .visible) {
+            Button("重新整理") { library.reprocessActiveDocumentOCR() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将按页面阅读顺序重新识别，整理段落并过滤重复页眉页脚。自动识别的文字会更新，手动校对过的文字会保留。")
+        }
+    }
+
+    private var listWithAlerts: some View {
+        listWithConfirmations
+        .alert("批量去除水印文字", isPresented: $showingWatermarkRemoval) {
+            TextField("输入水印文字", text: $watermarkPhrase)
+            Button("去除") { library.removeWatermarkText(watermarkPhrase) }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("操作未完成", isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("好", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
         }
     }
 

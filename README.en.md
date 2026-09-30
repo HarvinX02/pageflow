@@ -27,6 +27,8 @@ This iteration addresses sideways/spread OCR ordering, headers and footers insid
 
 State-machine, OCR, split-geometry, and recycle-bin tests have been added. Windows checks cover diffs and project references; Xcode compilation and simulator results are recorded in the [TestFlight workflow](https://github.com/HarvinX02/pageflow-ios/actions/workflows/ios-testflight.yml). Real books, hand occlusion, and lighting still require physical-device validation.
 
+Cloud compilation exposed an oversized SwiftUI expression in the page list. The list, rows, toolbar, confirmations, and alerts have been separated into views to reduce type-inference complexity while preserving behavior.
+
 ## Features, implementation, and principles
 
 ### Live camera and continuous capture
