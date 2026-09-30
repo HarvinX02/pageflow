@@ -9,9 +9,15 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
 
+## Latest validated version: 0.1.0 (13)
+
+The five requested changes and all three enhancement rounds passed [GitHub Actions build 13](https://github.com/HarvinX02/pageflow-ios/actions/runs/36709963084): **91 simulator tests, zero failures**, successful Debug compilation, signed Release archive, IPA export and TestFlight upload. Validated code: `b4d760e`. Update in TestFlight after Apple processing completes. Subsequent documentation records this result without changing the tested code.
+
+Tests cover shared originals, recoverable crop versions, line correction, original-layout text PDF, photo/PDF imports, damaged-backup rejection and restored page order. Real-iPhone latency, difficult lighting, thick-book gutters, misses/duplicates and OCR accuracy still need physical-device measurements. Algorithm thresholds are not presented as measured capture speed.
+
 ## Current work: five capture and export improvements
 
-The five changes passed [build 12](https://github.com/HarvinX02/pageflow-ios/actions/runs/36705812217): 67 simulator tests, zero failures, signed packaging and successful TestFlight upload (code `fb20d19`, version `0.1.0 (12)`). The subsequent three rounds are being integrated and validated separately.
+The five changes passed [build 12](https://github.com/HarvinX02/pageflow-ios/actions/runs/36705812217): 67 simulator tests, zero failures, signed packaging and successful TestFlight upload (code `fb20d19`, version `0.1.0 (12)`). The subsequent three rounds passed build 13 as recorded above.
 
 | Requirement | Implementation and principle | Limits |
 | --- | --- | --- |

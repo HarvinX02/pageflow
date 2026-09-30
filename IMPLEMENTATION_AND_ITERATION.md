@@ -2,6 +2,12 @@
 
 本文保留迭代历史；当前完整功能与参数以 [中文 README](README.md) / [English README](README.en.md) 为准。项目只做书页与文件扫描，暂不涉及宠物功能。Windows 用于修改代码，GitHub Actions 的 macOS 运行器负责 iOS 编译、测试和 TestFlight 上传。下面旧章节保留当时状态，不应将旧版永久删除等行为理解为当前实现。
 
+## 最新验证版本：0.1.0（13）
+
+本次五项修改与三轮增强已通过[GitHub Actions 构建13](https://github.com/HarvinX02/pageflow-ios/actions/runs/36709963084)：**91项模拟器测试，0失败**；Debug编译、Release签名归档、IPA导出及TestFlight上传均成功。验证代码为`b4d760e`。Apple处理完成后可在TestFlight更新；文档后续仅记录验证结果，不改变已测试的代码。
+
+自动测试覆盖新增原图共享、裁剪快照、逐行校对、原排版文字PDF、图片/PDF导入、备份损坏检测和恢复页序。真实iPhone的翻页延迟、复杂光照、厚书书脊、漏重页与OCR准确率仍需实测；本次没有把算法时间门槛当作真机速度结果。
+
 ## 2026-09-30：五项修改验证与三轮增强
 
 首个验证点：代码`fb20d19`，GitHub Actions [36705812217](https://github.com/HarvinX02/pageflow-ios/actions/runs/36705812217)，67项模拟器测试零失败，TestFlight `0.1.0 (12)`上传成功。
