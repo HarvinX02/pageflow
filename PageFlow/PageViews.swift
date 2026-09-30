@@ -32,6 +32,7 @@ struct DocumentLibraryView: View {
     @State private var titleDraft = ""
     @State private var documentPendingDeletion: ScanDocument?
     @State private var errorMessage: String?
+    @State private var showingRecycleBin = false
 
     var body: some View {
         NavigationStack {
@@ -88,6 +89,10 @@ struct DocumentLibraryView: View {
                     Button("完成") { dismiss() }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { showingRecycleBin = true } label: {
+                        Image(systemName: "arrow.uturn.backward.circle")
+                    }
+                    .accessibilityLabel("回收站，\(library.recycledItems.count) 页")
                     Button {
                         documentPendingDeletion = library.activeDocument
                     } label: {
@@ -128,7 +133,10 @@ struct DocumentLibraryView: View {
                 }
                 Button("取消", role: .cancel) { documentPendingDeletion = nil }
             } message: {
-                Text("任务中的扫描页、缩略图和已识别文字将一并删除，无法恢复。")
+                Text("任务中的扫描页和文字将移入回收站，可以恢复。")
+            }
+            .sheet(isPresented: $showingRecycleBin) {
+                RecycleBinView().environmentObject(library)
             }
             .alert("操作未完成", isPresented: Binding(
                 get: { errorMessage != nil },
@@ -152,6 +160,8 @@ struct PageListView: View {
     @State private var selectedPageIDs = Set<UUID>()
     @State private var showingDeleteConfirmation = false
     @State private var editMode: EditMode = .inactive
+    @State private var showingRecycleBin = false
+    @State private var showingReprocessConfirmation = false
 
     private var allPagesSelected: Bool {
         !library.activePages.isEmpty && library.activePages.allSatisfy {
@@ -230,6 +240,14 @@ struct PageListView: View {
                         .disabled(library.activePages.isEmpty)
                     } else {
                         Menu {
+                            Button("回收站 · \(library.recycledItems.count) 页", systemImage: "arrow.uturn.backward.circle") {
+                                showingRecycleBin = true
+                            }
+                            Button("重新整理本任务文字", systemImage: "text.viewfinder") {
+                                showingReprocessConfirmation = true
+                            }
+                            .disabled(library.activePages.isEmpty || library.pendingCaptureCount > 0 || library.runningOCRCount > 0)
+                            Divider()
                             Button("批量去除水印文字", systemImage: "minus.circle") {
                                 watermarkPhrase = library.activeDocument?.watermarkText ?? ""
                                 showingWatermarkRemoval = true
@@ -281,7 +299,17 @@ struct PageListView: View {
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("删除后无法恢复。")
+                Text("所选页面会移入回收站，可以恢复。")
+            }
+            .sheet(isPresented: $showingRecycleBin) {
+                RecycleBinView().environmentObject(library)
+            }
+            .confirmationDialog("重新识别并整理本任务文字？", isPresented: $showingReprocessConfirmation,
+                                titleVisibility: .visible) {
+                Button("重新整理") { library.reprocessActiveDocumentOCR() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将按页面阅读顺序重新识别，整理段落并过滤重复页眉页脚。自动识别的文字会更新，手动校对过的文字会保留。")
             }
             .alert("批量去除水印文字", isPresented: $showingWatermarkRemoval) {
                 TextField("输入水印文字", text: $watermarkPhrase)
@@ -311,7 +339,11 @@ struct PageListView: View {
     }
 
     private func pageRow(for page: ScanPage) -> some View {
-        HStack(spacing: 14) {
+        let failedOCR = library.isOCRFailed(pageID: page.id)
+        let recognitionStatus = failedOCR ? "识别失败 · 可重新识别" :
+            (page.recognizedText == nil ? "识别中" : (page.isTextManuallyEdited ? "文字已校对" : "文字已识别"))
+        let recognitionColor: Color = failedOCR ? .red : (page.recognizedText == nil ? .orange : .green)
+        return HStack(spacing: 14) {
             PageThumbnail(page: page, size: CGSize(width: 62, height: 78))
                 .environmentObject(library)
             VStack(alignment: .leading, spacing: 5) {
@@ -320,9 +352,9 @@ struct PageListView: View {
                 Text(page.capturedAt.formatted(date: .omitted, time: .shortened))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                Text(page.recognizedText == nil ? "识别中" : "文字已识别")
+                Text(recognitionStatus)
                     .font(.system(size: 11))
-                    .foregroundStyle(page.recognizedText == nil ? .orange : .green)
+                    .foregroundStyle(recognitionColor)
             }
         }
         .padding(.vertical, 4)
@@ -336,6 +368,7 @@ private struct PageDetailView: View {
     @State private var image: UIImage?
     @State private var showingTextEditor = false
     @State private var textDraft = ""
+    @State private var showingRetryConfirmation = false
 
     private var page: ScanPage? {
         library.activePages.first { $0.id == pageID }
@@ -367,7 +400,9 @@ private struct PageDetailView: View {
                 }
             } else {
                 ScrollView {
-                    Text(page?.recognizedText ?? "文字识别中")
+                    Text(page?.recognizedText ?? (library.isOCRFailed(pageID: pageID)
+                        ? "文字识别失败，请点右上角菜单重新识别。扫描图片仍然保留，可导出图片 PDF 或图片。"
+                        : "文字识别中"))
                         .font(.system(size: 15))
                         .lineSpacing(5)
                         .textSelection(.enabled)
@@ -388,7 +423,7 @@ private struct PageDetailView: View {
                         }
                         .disabled(page?.recognizedText == nil)
                         Button("重新识别", systemImage: "text.viewfinder") {
-                            library.retryOCR(for: pageID)
+                            showingRetryConfirmation = true
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -396,6 +431,13 @@ private struct PageDetailView: View {
                     .accessibilityLabel("文字操作")
                 }
             }
+        }
+        .confirmationDialog("重新识别此页？", isPresented: $showingRetryConfirmation,
+                            titleVisibility: .visible) {
+            Button("重新识别") { library.retryOCR(for: pageID, replacingManualText: true) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("此页现有文字（包括手动修改）会被新的识别结果替换，扫描图片会保留。")
         }
         .sheet(isPresented: $showingTextEditor) {
             NavigationStack {
@@ -420,5 +462,229 @@ private struct PageDetailView: View {
         .task(id: pageID) {
             if let page { image = library.image(for: page) }
         }
+    }
+}
+
+struct RecycleBinView: View {
+    @EnvironmentObject private var library: ScanLibrary
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedIDs = Set<UUID>()
+    @State private var selecting = false
+    @State private var showingPermanentDelete = false
+    @State private var errorMessage: String?
+
+    private var allSelected: Bool {
+        !library.recycledItems.isEmpty && library.recycledItems.allSatisfy { selectedIDs.contains($0.id) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            recycleList
+                .navigationTitle("回收站")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { recycleToolbar }
+                .safeAreaInset(edge: .bottom) {
+                    if selecting { selectionActions }
+                }
+                .confirmationDialog("彻底删除所选的 \(selectedIDs.count) 页？",
+                                    isPresented: $showingPermanentDelete, titleVisibility: .visible) {
+                    Button("彻底删除", role: .destructive) { permanentlyDeleteSelection() }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("扫描图片和文字将从设备上永久移除，此操作无法撤销。")
+                }
+                .alert("操作未完成", isPresented: Binding(
+                    get: { errorMessage != nil },
+                    set: { if !$0 { errorMessage = nil } }
+                )) {
+                    Button("好", role: .cancel) { errorMessage = nil }
+                } message: {
+                    Text(errorMessage ?? "")
+                }
+                .onChange(of: library.recycledItems.map(\.id)) { _, ids in
+                    selectedIDs.formIntersection(Set(ids))
+                    if ids.isEmpty { selecting = false }
+                }
+        }
+    }
+
+    private var recycleList: some View {
+        List {
+            if !library.recycledItems.isEmpty {
+                Section {
+                    Text("手动删除和自动判为疑似重复、遮挡的页面会保留在这里。点开页面检查后可恢复；只有“彻底删除”才会移除文件。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            ForEach(library.recycledItems.sorted { $0.deletedAt > $1.deletedAt }) { item in
+                if selecting {
+                    Button { toggleSelection(item.id) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selectedIDs.contains(item.id) ? Color.accentColor : Color.secondary)
+                            RecycleItemRow(item: item)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    NavigationLink {
+                        RecycledPageDetailView(item: item)
+                    } label: {
+                        RecycleItemRow(item: item)
+                    }
+                }
+            }
+        }
+        .overlay {
+            if library.recycledItems.isEmpty {
+                ContentUnavailableView("回收站为空", systemImage: "trash",
+                                       description: Text("删除或自动排除的扫描页会显示在这里。"))
+            }
+        }
+    }
+
+    @ToolbarContentBuilder private var recycleToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button(selecting ? "取消" : "完成") {
+                if selecting { selecting = false; selectedIDs.removeAll() }
+                else { dismiss() }
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            if selecting {
+                Button(allSelected ? "取消全选" : "全选") {
+                    selectedIDs = allSelected ? [] : Set(library.recycledItems.map(\.id))
+                }
+            } else {
+                Button("选择") { selecting = true }
+                    .disabled(library.recycledItems.isEmpty)
+            }
+        }
+    }
+
+    private var selectionActions: some View {
+        HStack {
+            Button { restoreSelection() } label: {
+                Label("恢复 \(selectedIDs.count) 页", systemImage: "arrow.uturn.backward")
+            }
+            Spacer()
+            Button(role: .destructive) { showingPermanentDelete = true } label: {
+                Label("彻底删除", systemImage: "trash")
+            }
+        }
+        .disabled(selectedIDs.isEmpty || library.pendingCaptureCount > 0)
+        .padding(16)
+        .background(.regularMaterial)
+    }
+
+    private func toggleSelection(_ id: UUID) {
+        if selectedIDs.contains(id) { selectedIDs.remove(id) }
+        else { selectedIDs.insert(id) }
+    }
+
+    private func restoreSelection() {
+        do {
+            try library.restoreItems(selectedIDs)
+            selectedIDs.removeAll()
+            selecting = false
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func permanentlyDeleteSelection() {
+        do {
+            try library.permanentlyDeleteItems(selectedIDs)
+            selectedIDs.removeAll()
+            selecting = false
+        } catch { errorMessage = error.localizedDescription }
+    }
+}
+
+private struct RecycleItemRow: View {
+    let item: RecycledScanItem
+
+    var body: some View {
+        HStack(spacing: 12) {
+            PageThumbnail(page: item.page, size: CGSize(width: 52, height: 70))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.documentTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text("原第 \(item.originalIndex + 1) 页 · \(item.reason.title)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(item.deletedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private struct RecycledPageDetailView: View {
+    @EnvironmentObject private var library: ScanLibrary
+    @Environment(\.dismiss) private var dismiss
+    let item: RecycledScanItem
+    @State private var selectedTab = 0
+    @State private var image: UIImage?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(item.reason.title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.top, 8)
+            Picker("查看内容", selection: $selectedTab) {
+                Text("图像").tag(0)
+                Text("文字").tag(1)
+            }
+            .pickerStyle(.segmented)
+            .padding(14)
+            ScrollView {
+                if selectedTab == 0 {
+                    if let image {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    } else {
+                        ContentUnavailableView("无法读取图片", systemImage: "photo")
+                    }
+                } else {
+                    Text(item.page.recognizedText ?? "此页尚无识别文字，恢复后可重新识别。")
+                        .font(.system(size: 16))
+                        .lineSpacing(5)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(20)
+                }
+            }
+        }
+        .navigationTitle("原第 \(item.originalIndex + 1) 页")
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                Text("恢复到原任务后，可重新识别或校对文字。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button {
+                    do { try library.restoreItems([item.id]); dismiss() }
+                    catch { errorMessage = error.localizedDescription }
+                } label: {
+                    Label("恢复此页", systemImage: "arrow.uturn.backward")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(library.pendingCaptureCount > 0)
+            }
+            .padding(14)
+            .background(.regularMaterial)
+        }
+        .alert("恢复未完成", isPresented: Binding(
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("好", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+        .task(id: item.id) { image = library.image(for: item.page) }
     }
 }

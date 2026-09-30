@@ -82,7 +82,7 @@ public final class CameraScanner: ObservableObject {
     }
     @Published private(set) var frameOrientation = ScannerFrameOrientation.portrait
 
-    /// Bool is true only after a two-page spread is confirmed in the captured photo.
+    /// Bool carries the requested spread mode; storage verifies and splits after text orientation correction.
     public var onCapture: ((UIImage, Bool) -> Void)?
     private var wantsRunning = false
     private var runToken = UUID()
@@ -330,7 +330,10 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         analysisQueue.async { [self] in
             guard !storageBusy else { return }
             guard let token = activeToken else { return }
-            guard gate.beginManualCapture() else { return }
+            guard gate.beginManualCapture(at: ProcessInfo.processInfo.systemUptime) else {
+                emit(.status("请稍候，每次扫描后至少间隔 1 秒"))
+                return
+            }
             emit(.status("正在扫描"))
             requestPhoto(scansSpread: scansSpread, token: token, forceFullFrame: false,
                          orientation: frameOrientation)
@@ -408,7 +411,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         guard let token = activeToken else { return }
         guard autoEnabled else { return }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let timestamp = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        // Photo callbacks and video observations must share the same monotonic time base.
+        let timestamp = ProcessInfo.processInfo.systemUptime
         guard timestamp.isFinite else { return }
         if timestamp < lastAnalyzedTime {
             gate.reset()
@@ -494,6 +498,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 case .holdStill: message = "保持书页稳定"
                 case .waitingForTurn: message = autoEnabled ? "已扫描，翻页继续" : "扫描已暂停"
                 case .capturing, .captureNow: message = "正在扫描"
+                case .coolingDown: message = "已扫描，1 秒间隔中，继续翻页"
                 }
             }
             emit(.status(message))
@@ -548,7 +553,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             }
             analysisQueue.async { [self] in
                 guard activeToken == token else { return }
-                gate.finishCapture(success: result != nil && error == nil)
+                gate.finishCapture(success: result != nil && error == nil,
+                                   at: ProcessInfo.processInfo.systemUptime)
                 if let result, error == nil {
                     emit(.capture(result.image, result.confirmedSpread, token))
                     emit(.capturing(false, token))
@@ -571,14 +577,16 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         forceFullFrame: Bool
     ) -> (image: UIImage, confirmedSpread: Bool)? {
         guard let source = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
-            return UIImage(data: data).map { (image: $0, confirmedSpread: false) }
+            return UIImage(data: data).map { (image: $0, confirmedSpread: scansSpread) }
         }
 
-        if forceFullFrame {
+        // Preserve both leaves until storage normalizes text direction. A sideways book can
+        // look like a single rectangle here; cropping it first used to lose/interleave a page.
+        if scansSpread || forceFullFrame {
             if let cgImage = ciContext.createCGImage(source, from: source.extent) {
-                return (UIImage(cgImage: cgImage, scale: 1, orientation: .up), false)
+                return (UIImage(cgImage: cgImage, scale: 1, orientation: .up), scansSpread)
             }
-            return UIImage(data: data).map { (image: $0, confirmedSpread: false) }
+            return UIImage(data: data).map { (image: $0, confirmedSpread: scansSpread) }
         }
 
         let request = VNDetectRectanglesRequest()

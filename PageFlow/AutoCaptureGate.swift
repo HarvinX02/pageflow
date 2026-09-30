@@ -3,6 +3,7 @@ import Foundation
 
 /// Runs on the video analysis queue. Timestamps must come from one monotonic clock.
 struct AutoCaptureGate {
+    static let minimumCaptureInterval: TimeInterval = 1.0
     private static let firstPageSettleTime: TimeInterval = 0.28
     private static let nextPageSettleTime: TimeInterval = 0.36
 
@@ -20,6 +21,7 @@ struct AutoCaptureGate {
         case waitingForTurn
         case capturing
         case captureNow
+        case coolingDown
     }
 
     private struct Sample {
@@ -36,9 +38,12 @@ struct AutoCaptureGate {
     private var pendingFingerprint: [UInt8]?
     private var sawTurn = false
     private var captureInProgress = false
+    private var cooldownUntil: TimeInterval = -.infinity
 
-    mutating func reset() {
+    mutating func reset(preservingCooldown: Bool = true) {
+        let deadline = cooldownUntil
         self = AutoCaptureGate()
+        if preservingCooldown { cooldownUntil = deadline }
     }
 
     mutating func pause() {
@@ -99,6 +104,8 @@ struct AutoCaptureGate {
         }
 
         guard autoEnabled else { return .waitingForTurn }
+        // Keep observing the page turn during the interval; resume automatically at its end.
+        guard current.timestamp >= cooldownUntil else { return .coolingDown }
         guard let stableSince,
               current.timestamp - stableSince >= (capturedFingerprint == nil
                 ? Self.firstPageSettleTime : Self.nextPageSettleTime),
@@ -112,17 +119,18 @@ struct AutoCaptureGate {
         return .captureNow
     }
 
-    mutating func beginManualCapture() -> Bool {
-        guard !captureInProgress else { return false }
+    mutating func beginManualCapture(at timestamp: TimeInterval) -> Bool {
+        guard !captureInProgress, timestamp.isFinite, timestamp >= cooldownUntil else { return false }
         captureInProgress = true
         pendingFingerprint = previous?.fingerprint
         sawTurn = false
         return true
     }
 
-    mutating func finishCapture(success: Bool) {
+    mutating func finishCapture(success: Bool, at timestamp: TimeInterval) {
         guard captureInProgress else { return }
         if success {
+            cooldownUntil = timestamp + Self.minimumCaptureInterval
             if let pendingFingerprint { capturedFingerprint = pendingFingerprint }
         }
         if let capturedFingerprint, let previous {

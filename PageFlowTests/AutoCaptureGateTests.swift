@@ -28,17 +28,50 @@ final class AutoCaptureGateTests: XCTestCase {
         XCTAssertEqual(gate.observe(frame(0.10, fingerprint: first), autoEnabled: true), .holdStill)
         XCTAssertEqual(gate.observe(frame(0.20, fingerprint: first), autoEnabled: true), .holdStill)
         XCTAssertEqual(gate.observe(frame(0.30, fingerprint: first), autoEnabled: true), .captureNow)
-        gate.finishCapture(success: true)
+        gate.finishCapture(success: true, at: 0.30)
 
         XCTAssertEqual(gate.observe(frame(0.65, fingerprint: first), autoEnabled: true), .waitingForTurn)
         XCTAssertEqual(gate.observe(nil, autoEnabled: true), .searching)
         XCTAssertEqual(gate.observe(nil, autoEnabled: true), .searching)
         XCTAssertEqual(gate.observe(frame(1.0, fingerprint: first), autoEnabled: true), .waitingForTurn)
 
-        XCTAssertEqual(gate.observe(frame(1.2, fingerprint: second), autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(1.2, fingerprint: second), autoEnabled: true), .coolingDown)
         XCTAssertEqual(gate.observe(frame(1.35, fingerprint: second), autoEnabled: true), .holdStill)
         XCTAssertEqual(gate.observe(frame(1.5, fingerprint: second), autoEnabled: true), .holdStill)
         XCTAssertEqual(gate.observe(frame(1.7, fingerprint: second), autoEnabled: true), .captureNow)
+    }
+
+    func testOneSecondIntervalStartsAtCompletedPhotoAndResumesWithoutToggling() {
+        var gate = AutoCaptureGate()
+        let first = fingerprint(divisor: 7)
+        let second = fingerprint(divisor: 11)
+        _ = gate.observe(frame(10, fingerprint: first), autoEnabled: true)
+        _ = gate.observe(frame(10.1, fingerprint: first), autoEnabled: true)
+        XCTAssertEqual(gate.observe(frame(10.4, fingerprint: first), autoEnabled: true), .captureNow)
+        gate.finishCapture(success: true, at: 12)
+        XCTAssertEqual(gate.observe(frame(12.1, fingerprint: second), autoEnabled: true), .coolingDown)
+        XCTAssertEqual(gate.observe(frame(12.5, fingerprint: second), autoEnabled: true), .coolingDown)
+        XCTAssertEqual(gate.observe(frame(12.999, fingerprint: second), autoEnabled: true), .coolingDown)
+        XCTAssertFalse(gate.beginManualCapture(at: 12.999))
+        XCTAssertEqual(gate.observe(frame(13, fingerprint: second), autoEnabled: true), .captureNow)
+    }
+
+    func testPauseAndModeResetCannotBypassCaptureInterval() {
+        var gate = AutoCaptureGate()
+        XCTAssertTrue(gate.beginManualCapture(at: 5))
+        gate.finishCapture(success: true, at: 5.2)
+        gate.pause()
+        XCTAssertFalse(gate.beginManualCapture(at: 5.8))
+        gate.reset()
+        XCTAssertFalse(gate.beginManualCapture(at: 6.19))
+        XCTAssertTrue(gate.beginManualCapture(at: 6.21))
+    }
+
+    func testFailedCaptureDoesNotCreateSuccessfulPhotoInterval() {
+        var gate = AutoCaptureGate()
+        XCTAssertTrue(gate.beginManualCapture(at: 2))
+        gate.finishCapture(success: false, at: 2.2)
+        XCTAssertTrue(gate.beginManualCapture(at: 2.3))
     }
 
     func testMovementRestartsStabilityTimer() {
@@ -57,9 +90,9 @@ final class AutoCaptureGateTests: XCTestCase {
         var gate = AutoCaptureGate()
         let image = fingerprint(divisor: 7)
         _ = gate.observe(frame(0, fingerprint: image), autoEnabled: false)
-        XCTAssertTrue(gate.beginManualCapture())
-        XCTAssertFalse(gate.beginManualCapture())
-        gate.finishCapture(success: true)
+        XCTAssertTrue(gate.beginManualCapture(at: 0))
+        XCTAssertFalse(gate.beginManualCapture(at: 0))
+        gate.finishCapture(success: true, at: 0)
 
         XCTAssertEqual(gate.observe(frame(0.6, fingerprint: image), autoEnabled: true), .waitingForTurn)
     }
@@ -91,7 +124,7 @@ final class AutoCaptureGateTests: XCTestCase {
         _ = gate.observe(frame(0.20, fingerprint: image), autoEnabled: true)
         XCTAssertEqual(gate.observe(frame(0.30, fingerprint: image), autoEnabled: true), .captureNow)
         XCTAssertEqual(gate.observe(frame(0.40, fingerprint: brighter), autoEnabled: true), .capturing)
-        gate.finishCapture(success: true)
+        gate.finishCapture(success: true, at: 0.40)
 
         XCTAssertEqual(gate.observe(frame(0.50, fingerprint: brighter), autoEnabled: true), .waitingForTurn)
         XCTAssertEqual(gate.observe(frame(0.60, fingerprint: brighter), autoEnabled: true), .waitingForTurn)
@@ -109,7 +142,7 @@ final class AutoCaptureGateTests: XCTestCase {
         XCTAssertEqual(gate.observe(frame(10, fingerprint: first), autoEnabled: true), .holdStill)
         XCTAssertEqual(gate.observe(frame(10.10, fingerprint: first), autoEnabled: true), .holdStill)
         XCTAssertEqual(gate.observe(frame(10.30, fingerprint: first), autoEnabled: true), .captureNow)
-        gate.finishCapture(success: true)
+        gate.finishCapture(success: true, at: 10.30)
 
         gate.pause()
         XCTAssertEqual(gate.observe(frame(20, fingerprint: first), autoEnabled: true), .waitingForTurn)
@@ -196,7 +229,7 @@ final class ScanLibraryBatchDeleteTests: XCTestCase {
         let activeDocumentID: UUID?
     }
 
-    func testBatchDeletionPersistsOnlySelectedPages() async throws {
+    func testBatchDeletionRetainsRecoverableImages() async throws {
         let baseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("PageFlow-delete-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: baseURL) }
@@ -236,17 +269,17 @@ final class ScanLibraryBatchDeleteTests: XCTestCase {
         var persisted: TestIndex?
         repeat {
             persisted = try? JSONDecoder().decode(TestIndex.self, from: Data(contentsOf: indexURL))
-            let selectedFilesRemoved = selected.allSatisfy { id in
+            let selectedFilesRetained = selected.allSatisfy { id in
                 guard let page = pages.first(where: { $0.id == id }) else { return false }
                 let thumbnail = (page.imageFileName as NSString).deletingPathExtension + "-thumb.jpg"
-                return !FileManager.default.fileExists(
+                return FileManager.default.fileExists(
                     atPath: pagesURL.appendingPathComponent(page.imageFileName).path
-                ) && !FileManager.default.fileExists(
+                ) && FileManager.default.fileExists(
                     atPath: pagesURL.appendingPathComponent(thumbnail).path
                 )
             }
             if persisted?.documents.first?.pages.map(\.id) == [pages[1].id]
-                && selectedFilesRemoved { break }
+                && selectedFilesRetained { break }
             try await Task.sleep(nanoseconds: 50_000_000)
         } while Date() < deadline
 
@@ -259,16 +292,16 @@ final class ScanLibraryBatchDeleteTests: XCTestCase {
         ))
         for page in [pages[0], pages[2]] {
             let thumbnail = (page.imageFileName as NSString).deletingPathExtension + "-thumb.jpg"
-            XCTAssertFalse(FileManager.default.fileExists(
+            XCTAssertTrue(FileManager.default.fileExists(
                 atPath: pagesURL.appendingPathComponent(page.imageFileName).path
             ))
-            XCTAssertFalse(FileManager.default.fileExists(
+            XCTAssertTrue(FileManager.default.fileExists(
                 atPath: pagesURL.appendingPathComponent(thumbnail).path
             ))
         }
     }
 
-    func testDocumentDeletionRemovesFilesAndKeepsAnActiveTask() async throws {
+    func testDocumentDeletionRetainsFilesAndKeepsAnActiveTask() async throws {
         let baseURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("PageFlow-document-delete-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: baseURL) }
@@ -301,17 +334,17 @@ final class ScanLibraryBatchDeleteTests: XCTestCase {
         let deadline = Date().addingTimeInterval(5)
         repeat {
             let persisted = try? JSONDecoder().decode(TestIndex.self, from: Data(contentsOf: indexURL))
-            let removedFilesGone = !FileManager.default.fileExists(
+            let removedFilesRetained = FileManager.default.fileExists(
                 atPath: pagesURL.appendingPathComponent("removed.jpg").path
-            ) && !FileManager.default.fileExists(
+            ) && FileManager.default.fileExists(
                 atPath: pagesURL.appendingPathComponent("removed-thumb.jpg").path
             )
-            if persisted?.documents.map(\.id) == [keptDocument.id] && removedFilesGone { break }
+            if persisted?.documents.map(\.id) == [keptDocument.id] && removedFilesRetained { break }
             try await Task.sleep(nanoseconds: 50_000_000)
         } while Date() < deadline
 
-        XCTAssertFalse(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("removed.jpg").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("removed-thumb.jpg").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("removed.jpg").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("removed-thumb.jpg").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("kept.jpg").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: pagesURL.appendingPathComponent("kept-thumb.jpg").path))
 

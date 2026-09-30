@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import ImageIO
 import PDFKit
 import SwiftUI
 import UIKit
@@ -21,6 +22,32 @@ private struct PDFPreviewItem: Identifiable {
     let id = UUID()
     let url: URL
     let paper: PDFPaper
+    let content: PDFContent
+}
+
+private struct ImagePreviewItem: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+    let title: String
+}
+
+private enum ExportPreviewRequest {
+    case pdf(PDFPaper, PDFContent)
+    case stitchedImages
+    case pageImages
+
+    var needsOCR: Bool {
+        if case .pdf(_, .text) = self { return true }
+        return false
+    }
+
+    var progressTitle: String {
+        switch self {
+        case .pdf: return "正在生成 PDF"
+        case .stitchedImages: return "正在拼接扫描图片"
+        case .pageImages: return "正在整理扫描图片"
+        }
+    }
 }
 
 struct ContentView: View {
@@ -32,12 +59,16 @@ struct ContentView: View {
     @State private var showingPages = false
     @State private var showingFinishOptions = false
     @State private var isPreparingPreview = false
-    @State private var requestedPreviewPaper: PDFPaper?
+    @State private var requestedPreview: ExportPreviewRequest?
+    @State private var previewNeedsOCR = false
     @State private var previewRequestID = UUID()
     @State private var pdfPreview: PDFPreviewItem?
+    @State private var imagePreview: ImagePreviewItem?
     @State private var previewFiles = Set<URL>()
     @State private var sharedFile: SharedFile?
     @State private var errorMessage: String?
+    @State private var recycleNotice: String?
+    @State private var recycleNoticeID = UUID()
 
     private var navigationLocked: Bool { scanner.isCapturing || isPreparingPreview }
 
@@ -51,8 +82,8 @@ struct ContentView: View {
     private var statusText: String {
         if isPreparingPreview {
             if library.pendingCaptureCount > 0 { return "正在保存扫描页" }
-            if library.pendingOCRCount > 0 { return "正在识别文字" }
-            return "正在生成 PDF"
+            if requestedPreview?.needsOCR == true && library.pendingOCRCount > 0 { return "正在识别文字" }
+            return requestedPreview?.progressTitle ?? "正在生成预览"
         }
         if !scanner.autoEnabled && !scanner.permissionDenied {
             return library.pendingCaptureCount > 0 ? "正在保存扫描页" : "扫描已暂停"
@@ -65,6 +96,9 @@ struct ContentView: View {
             .confirmationDialog("完成扫描", isPresented: $showingFinishOptions, titleVisibility: .visible) {
                 Button("预览纯文字 PDF · A4") { finishScanAndPreview(.a4) }
                 Button("预览纯文字 PDF · A5") { finishScanAndPreview(.a5) }
+                Button("预览扫描图片 PDF · A4") { finishScanAndPreview(.a4, content: .originalImage) }
+                Button("预览裁剪拼接长图") { beginExportPreview(.stitchedImages) }
+                Button("预览裁剪后的逐页图片") { beginExportPreview(.pageImages) }
                 Button("导出文字 · TXT") { exportText() }
             }
             .alert("操作未完成", isPresented: isShowingError) {
@@ -88,6 +122,15 @@ struct ContentView: View {
 
             VStack(spacing: 0) {
                 header
+                if let recycleNotice {
+                    Text(recycleNotice)
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(.black.opacity(0.72))
+                }
                 Spacer(minLength: 16)
                 if !usesLandscapeScannerLayout {
                     statusBar
@@ -122,6 +165,7 @@ struct ContentView: View {
         .onChange(of: sharedFile?.id) { _, _ in updateCameraRunning() }
         .onChange(of: isPreparingPreview) { _, _ in updateCameraRunning() }
         .onChange(of: pdfPreview?.id) { _, _ in updateCameraRunning() }
+        .onChange(of: imagePreview?.id) { _, _ in updateCameraRunning() }
         .onChange(of: scanMode) { _, mode in scanner.scansSpread = (mode == .spread) }
     }
 
@@ -131,6 +175,8 @@ struct ContentView: View {
         .onChange(of: library.ocrRevision) { _, _ in preparePDFPreviewIfReady() }
         .onChange(of: library.lastError) { _, message in
             if let message {
+                // Image exports remain usable when OCR fails on a saved scan.
+                if isPreparingPreview && !previewNeedsOCR && library.lastErrorIsOCR { return }
                 if isPreparingPreview { cancelPreviewPreparation() }
                 errorMessage = message
             }
@@ -138,6 +184,23 @@ struct ContentView: View {
         .onChange(of: library.pendingCaptureCount) { _, count in
             scanner.storageBusy = count >= 2
             preparePDFPreviewIfReady()
+        }
+        .onChange(of: library.recycledItems.map(\.id)) { oldIDs, _ in
+            let previous = Set(oldIDs)
+            let automaticItems = library.recycledItems.filter {
+                !previous.contains($0.id) && $0.documentID == library.activeDocumentID &&
+                ($0.reason == .duplicate || $0.reason == .obstructed)
+            }
+            if !automaticItems.isEmpty {
+                recycleNotice = "\(automaticItems.count) 页已移入回收站，可在扫描任务中检查并恢复"
+                recycleNoticeID = UUID()
+            }
+        }
+        .task(id: recycleNoticeID) {
+            guard recycleNotice != nil else { return }
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch { return }
+            recycleNotice = nil
         }
     }
 
@@ -162,6 +225,12 @@ struct ContentView: View {
             PDFPreviewSheet(item: item)
                 .preferredColorScheme(.light)
         }
+        .sheet(item: $imagePreview, onDismiss: {
+            cleanDismissedPreviews()
+        }) { item in
+            ImageExportPreviewSheet(item: item)
+                .preferredColorScheme(.light)
+        }
     }
 
     private var isShowingError: Binding<Bool> {
@@ -172,11 +241,11 @@ struct ContentView: View {
     }
 
     private func cleanDismissedPreviews() {
-        let activeURL = pdfPreview?.url
-        for url in previewFiles where url != activeURL {
+        let activeURLs = Set((pdfPreview.map { [$0.url] } ?? []) + (imagePreview?.urls ?? []))
+        for url in previewFiles where !activeURLs.contains(url) {
             try? FileManager.default.removeItem(at: url)
         }
-        previewFiles = activeURL.map { Set([$0]) } ?? []
+        previewFiles = activeURLs
     }
 
     private var header: some View {
@@ -249,7 +318,7 @@ struct ContentView: View {
                 Button("补扫", systemImage: "viewfinder") { scanner.captureManually() }
                     .disabled(!scanner.isRunning || !scanner.autoEnabled ||
                               scanner.storageBusy || navigationLocked)
-                Button(isPreparingPreview ? "取消 PDF 预览" : "完成扫描", systemImage: "checkmark.circle") {
+                Button(isPreparingPreview ? "取消导出预览" : "完成扫描", systemImage: "checkmark.circle") {
                     if isPreparingPreview {
                         cancelPreviewPreparation()
                     } else {
@@ -354,7 +423,7 @@ struct ContentView: View {
                                  isPreparingPreview ? "取消" : "完成")
                 }
                 .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing))
-                .accessibilityLabel(isPreparingPreview ? "取消 PDF 预览" : "完成扫描并预览 PDF")
+                .accessibilityLabel(isPreparingPreview ? "取消导出预览" : "完成扫描并选择导出格式")
             }
             .padding(.horizontal, 15)
         }
@@ -422,7 +491,7 @@ struct ContentView: View {
 
     private func updateCameraRunning() {
         if scenePhase == .active && !showingLibrary && !showingPages &&
-            sharedFile == nil && pdfPreview == nil && !isPreparingPreview {
+            sharedFile == nil && pdfPreview == nil && imagePreview == nil && !isPreparingPreview {
             scanner.start()
         } else {
             if scanner.autoEnabled { scanner.autoEnabled = false }
@@ -430,7 +499,11 @@ struct ContentView: View {
         }
     }
 
-    private func finishScanAndPreview(_ paper: PDFPaper) {
+    private func finishScanAndPreview(_ paper: PDFPaper, content: PDFContent = .text) {
+        beginExportPreview(.pdf(paper, content))
+    }
+
+    private func beginExportPreview(_ request: ExportPreviewRequest) {
         guard !scanner.isCapturing else {
             errorMessage = "当前页面正在扫描，请稍后完成。"
             return
@@ -438,24 +511,40 @@ struct ContentView: View {
         scanner.autoEnabled = false
         scanner.stop()
         previewRequestID = UUID()
-        requestedPreviewPaper = paper
+        requestedPreview = request
+        previewNeedsOCR = request.needsOCR
         isPreparingPreview = true
         preparePDFPreviewIfReady()
     }
 
     private func preparePDFPreviewIfReady() {
-        guard isPreparingPreview, let paper = requestedPreviewPaper else { return }
+        guard isPreparingPreview, let request = requestedPreview else { return }
         guard library.pendingCaptureCount == 0 else { return }
-        if library.failedOCRCount > 0 {
+        if request.needsOCR && library.failedOCRCount > 0 {
             cancelPreviewPreparation()
             errorMessage = "有页面识别失败，请在页面列表中重新识别后再预览。"
             return
         }
-        guard library.pendingOCRCount == 0 else { return }
+        guard !request.needsOCR || library.pendingOCRCount == 0 else { return }
 
-        requestedPreviewPaper = nil
+        requestedPreview = nil
         let requestID = previewRequestID
-        library.enqueuePDFExport(paper: paper, content: .text) { result in
+        switch request {
+        case .pdf(let paper, let content):
+            preparePDF(paper: paper, content: content, requestID: requestID)
+        case .stitchedImages:
+            library.enqueueStitchedImageExport { result in
+                receiveImageExport(result, title: "裁剪拼接长图", requestID: requestID)
+            }
+        case .pageImages:
+            library.enqueuePageImagesExport { result in
+                receiveImageExport(result, title: "逐页扫描图片", requestID: requestID)
+            }
+        }
+    }
+
+    private func preparePDF(paper: PDFPaper, content: PDFContent, requestID: UUID) {
+        library.enqueuePDFExport(paper: paper, content: content) { result in
             guard requestID == previewRequestID else {
                 if case .success(let url) = result { try? FileManager.default.removeItem(at: url) }
                 return
@@ -464,7 +553,7 @@ struct ContentView: View {
             case .success(let url):
                 if let document = PDFDocument(url: url), document.pageCount > 0 {
                     previewFiles.insert(url)
-                    pdfPreview = PDFPreviewItem(url: url, paper: paper)
+                    pdfPreview = PDFPreviewItem(url: url, paper: paper, content: content)
                 } else {
                     try? FileManager.default.removeItem(at: url)
                     errorMessage = "生成的 PDF 无法预览，请重试。"
@@ -475,9 +564,30 @@ struct ContentView: View {
         }
     }
 
+    private func receiveImageExport(_ result: Result<[URL], Error>, title: String, requestID: UUID) {
+        guard requestID == previewRequestID else {
+            if case .success(let urls) = result {
+                for url in urls { try? FileManager.default.removeItem(at: url) }
+            }
+            return
+        }
+        switch result {
+        case .success(let urls):
+            if urls.isEmpty {
+                errorMessage = "没有可预览的图片，请检查扫描页后重试。"
+            } else {
+                previewFiles.formUnion(urls)
+                imagePreview = ImagePreviewItem(urls: urls, title: title)
+            }
+        case .failure(let error):
+            errorMessage = "生成图片预览失败：\(error.localizedDescription)"
+        }
+        isPreparingPreview = false
+    }
+
     private func cancelPreviewPreparation() {
         previewRequestID = UUID()
-        requestedPreviewPaper = nil
+        requestedPreview = nil
         isPreparingPreview = false
     }
 
@@ -513,7 +623,7 @@ private struct PDFPreviewSheet: View {
     var body: some View {
         NavigationStack {
             PDFPageView(url: item.url)
-                .navigationTitle("\(item.paper.rawValue) PDF 预览")
+                .navigationTitle("\(item.content == .text ? "纯文字" : "扫描图片") PDF · \(item.paper.rawValue)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -551,4 +661,98 @@ private struct PDFPageView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PDFView, context: Context) {}
+}
+
+private struct ImageExportPreviewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let item: ImagePreviewItem
+    @State private var selectedIndex = 0
+    @State private var previewImage: UIImage?
+
+    private var currentURL: URL? {
+        item.urls.indices.contains(selectedIndex) ? item.urls[selectedIndex] : nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if item.urls.count > 1 { imageNavigation }
+                ScrollView {
+                    if let previewImage {
+                        Image(uiImage: previewImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        ContentUnavailableView("无法读取预览", systemImage: "photo",
+                                               description: Text("请返回后重新生成图片。"))
+                    }
+                }
+                .background(Color(.secondarySystemBackground))
+            }
+            .navigationTitle(item.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("返回") { dismiss() }
+                }
+            }
+            .safeAreaInset(edge: .bottom) { imageExportActions }
+            .task(id: selectedIndex) { loadPreview() }
+        }
+    }
+
+    private var imageNavigation: some View {
+        HStack {
+            Button { selectedIndex -= 1 } label: {
+                Image(systemName: "chevron.left").frame(width: 44, height: 44)
+            }
+            .disabled(selectedIndex == 0)
+            .accessibilityLabel("上一张")
+            Spacer()
+            Text("\(selectedIndex + 1) / \(item.urls.count)")
+                .font(.subheadline.monospacedDigit())
+            Spacer()
+            Button { selectedIndex += 1 } label: {
+                Image(systemName: "chevron.right").frame(width: 44, height: 44)
+            }
+            .disabled(selectedIndex >= item.urls.count - 1)
+            .accessibilityLabel("下一张")
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private var imageExportActions: some View {
+        VStack(spacing: 8) {
+            Text("共 \(item.urls.count) 张图片 · 确认预览后导出")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ShareLink(items: item.urls) {
+                Label(item.urls.count > 1 ? "导出全部图片" : "导出图片", systemImage: "square.and.arrow.up")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            if item.urls.count > 1, let currentURL {
+                ShareLink(item: currentURL) { Text("仅导出当前图片") }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.regularMaterial)
+    }
+
+    private func loadPreview() {
+        previewImage = nil
+        guard let currentURL,
+              let source = CGImageSourceCreateWithURL(currentURL as CFURL, nil) else { return }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 10000,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            previewImage = UIImage(cgImage: image)
+        }
+    }
 }

@@ -37,8 +37,20 @@ jobs:
             -scheme PageFlow \
             -configuration Debug \
             -destination "platform=iOS Simulator,id=$simulator_id" \
+            -resultBundlePath "$RUNNER_TEMP/PageFlow-tests.xcresult" \
             -parallel-testing-enabled NO \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/PageFlow-tests.log"
+
+      - name: Upload iOS test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PageFlow-test-diagnostics
+          path: |
+            ${{ runner.temp }}/PageFlow-tests.log
+            ${{ runner.temp }}/PageFlow-tests.xcresult
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Validate signing configuration
         shell: bash
