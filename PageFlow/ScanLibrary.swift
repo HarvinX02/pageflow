@@ -7,15 +7,22 @@ import Vision
 struct ScanPage: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let capturedAt: Date
-    let imageFileName: String
+    var imageFileName: String
     var recognizedText: String?
     var analysis: OCRPageAnalysis? = nil
     var isTextManuallyEdited: Bool = false
     var autoReviewPending: Bool = false
+    var sourceImageFileName: String? = nil
+    var cropCorners: [PagePoint]? = nil
+    var rotationQuarterTurns: Int? = nil
+    var imageFilter: PageImageFilter? = nil
+    var layoutTextEdited: Bool? = nil
 
     init(id: UUID, capturedAt: Date, imageFileName: String, recognizedText: String?,
          analysis: OCRPageAnalysis? = nil, isTextManuallyEdited: Bool = false,
-         autoReviewPending: Bool = false) {
+         autoReviewPending: Bool = false, sourceImageFileName: String? = nil,
+         cropCorners: [PagePoint]? = nil, rotationQuarterTurns: Int? = nil,
+         imageFilter: PageImageFilter? = nil, layoutTextEdited: Bool? = nil) {
         self.id = id
         self.capturedAt = capturedAt
         self.imageFileName = imageFileName
@@ -23,11 +30,17 @@ struct ScanPage: Identifiable, Codable, Equatable, Sendable {
         self.analysis = analysis
         self.isTextManuallyEdited = isTextManuallyEdited
         self.autoReviewPending = autoReviewPending
+        self.sourceImageFileName = sourceImageFileName
+        self.cropCorners = cropCorners
+        self.rotationQuarterTurns = rotationQuarterTurns
+        self.imageFilter = imageFilter
+        self.layoutTextEdited = layoutTextEdited
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, capturedAt, imageFileName, recognizedText, analysis
         case isTextManuallyEdited, autoReviewPending
+        case sourceImageFileName, cropCorners, rotationQuarterTurns, imageFilter, layoutTextEdited
     }
 
     init(from decoder: Decoder) throws {
@@ -41,6 +54,11 @@ struct ScanPage: Identifiable, Codable, Equatable, Sendable {
         // explicitly reprocesses it, instead of replacing it during migration.
         isTextManuallyEdited = try values.decodeIfPresent(Bool.self, forKey: .isTextManuallyEdited) ?? false
         autoReviewPending = try values.decodeIfPresent(Bool.self, forKey: .autoReviewPending) ?? false
+        sourceImageFileName = try values.decodeIfPresent(String.self, forKey: .sourceImageFileName)
+        cropCorners = try values.decodeIfPresent([PagePoint].self, forKey: .cropCorners)
+        rotationQuarterTurns = try values.decodeIfPresent(Int.self, forKey: .rotationQuarterTurns)
+        imageFilter = try values.decodeIfPresent(PageImageFilter.self, forKey: .imageFilter)
+        layoutTextEdited = try values.decodeIfPresent(Bool.self, forKey: .layoutTextEdited)
     }
 }
 
@@ -52,10 +70,29 @@ struct ScanDocument: Identifiable, Codable, Equatable, Sendable {
     var watermarkText: String?
     // Includes recycled pages, so restoring subsets also restores their original order.
     var pageOrder: [UUID]? = nil
+    var tags: [String] = []
+
+    init(id: UUID, title: String, createdAt: Date, pages: [ScanPage], watermarkText: String?,
+         pageOrder: [UUID]? = nil, tags: [String] = []) {
+        self.id = id; self.title = title; self.createdAt = createdAt; self.pages = pages
+        self.watermarkText = watermarkText; self.pageOrder = pageOrder; self.tags = tags
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, title, createdAt, pages, watermarkText, pageOrder, tags }
+    init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        id = try v.decode(UUID.self, forKey: .id)
+        title = try v.decode(String.self, forKey: .title)
+        createdAt = try v.decode(Date.self, forKey: .createdAt)
+        pages = try v.decode([ScanPage].self, forKey: .pages)
+        watermarkText = try v.decodeIfPresent(String.self, forKey: .watermarkText)
+        pageOrder = try v.decodeIfPresent([UUID].self, forKey: .pageOrder)
+        tags = try v.decodeIfPresent([String].self, forKey: .tags) ?? []
+    }
 }
 
 enum RecycleReason: String, Codable, CaseIterable, Sendable {
-    case userDeleted, duplicate, obstructed, documentDeleted
+    case userDeleted, duplicate, obstructed, documentDeleted, replaced
 
     var title: String {
         switch self {
@@ -63,6 +100,7 @@ enum RecycleReason: String, Codable, CaseIterable, Sendable {
         case .duplicate: "疑似重复"
         case .obstructed: "疑似手部遮挡"
         case .documentDeleted: "任务已删除"
+        case .replaced: "裁剪、调整或补扫前的版本"
         }
     }
 
@@ -80,6 +118,7 @@ struct RecycledScanItem: Identifiable, Codable, Equatable, Sendable {
     let documentCreatedAt: Date
     let watermarkText: String?
     let documentPageOrder: [UUID]
+    var documentTags: [String]? = nil
 }
 
 enum PDFPaper: String, CaseIterable, Identifiable, Sendable {
@@ -146,6 +185,10 @@ final class ScanLibrary: ObservableObject {
     @Published private(set) var lastErrorIsOCR = false
     @Published private(set) var pendingCaptureCount = 0
     @Published private(set) var ocrRevision = 0
+    @Published private(set) var replacementTargetPageID: UUID?
+    @Published private(set) var isImporting = false
+    @Published private(set) var operationProgress: Double = 0
+    @Published private(set) var operationMessage = ""
 
     var activeDocument: ScanDocument? {
         documents.first { $0.id == activeDocumentID }
@@ -230,21 +273,65 @@ final class ScanLibrary: ObservableObject {
             }.sorted { ($0.pages.first?.capturedAt ?? .distantPast) < ($1.pages.first?.capturedAt ?? .distantPast) }
             var knownPageIDs = Set(storedDocuments.flatMap(\.pages).map(\.id) + storedRecycledItems.map { $0.page.id })
             for manifest in recoveries {
-                let pages = manifest.pages.filter {
+                if let stagingName = manifest.stagingDirectory, let mappings = manifest.assetMappings {
+                    guard stagingName.hasPrefix("restore-staging-"), DocumentArchive.isSafeAssetName(stagingName),
+                          mappings.allSatisfy({ DocumentArchive.isSafeAssetName($0.key) && DocumentArchive.isSafeAssetName($0.value) }) else { continue }
+                    let stagingURL = rootURL.appendingPathComponent(stagingName, isDirectory: true)
+                    do {
+                        for (old, new) in mappings {
+                            let destination = recoveryPagesURL.appendingPathComponent(new)
+                            if !FileManager.default.fileExists(atPath: destination.path) {
+                                try FileManager.default.copyItem(at: stagingURL.appendingPathComponent(old), to: destination)
+                            }
+                        }
+                    } catch {
+                        startupError = "备份恢复尚未完成，已保留恢复记录：\(error.localizedDescription)"
+                        continue
+                    }
+                }
+                var pages = manifest.pages.filter {
                     !knownPageIDs.contains($0.id) && FileManager.default.fileExists(
                         atPath: recoveryPagesURL.appendingPathComponent($0.imageFileName).path
                     )
                 }
-                guard !pages.isEmpty else { continue }
+                let hasPreparedPage = manifest.pages.contains { knownPageIDs.contains($0.id) || FileManager.default.fileExists(atPath: recoveryPagesURL.appendingPathComponent($0.imageFileName).path) }
+                if pages.isEmpty, !hasPreparedPage, let fallback = manifest.sourceFallback,
+                   !knownPageIDs.contains(fallback.id),
+                   FileManager.default.fileExists(atPath: recoveryPagesURL.appendingPathComponent(fallback.imageFileName).path) {
+                    pages = [fallback]
+                }
+                guard !pages.isEmpty || !(manifest.recycledItems ?? []).isEmpty || manifest.stagingDirectory != nil else { continue }
                 knownPageIDs.formUnion(pages.map(\.id))
                 if let index = storedDocuments.firstIndex(where: { $0.id == manifest.document.id }) {
-                    storedDocuments[index].pageOrder = (storedDocuments[index].pageOrder ?? storedDocuments[index].pages.map(\.id)) + pages.map(\.id)
-                    storedDocuments[index].pages.append(contentsOf: pages)
+                    if let targetID = manifest.replacementPageID, pages.count == 1,
+                       let position = storedDocuments[index].pages.firstIndex(where: { $0.id == targetID }) {
+                        let document = storedDocuments[index]
+                        storedRecycledItems.append(RecycledScanItem(
+                            id: UUID(), page: document.pages[position], documentID: document.id,
+                            documentTitle: document.title, originalIndex: position, deletedAt: Date(), reason: .replaced,
+                            documentCreatedAt: document.createdAt, watermarkText: document.watermarkText,
+                            documentPageOrder: document.pageOrder ?? document.pages.map(\.id), documentTags: document.tags))
+                        var order = document.pageOrder ?? document.pages.map(\.id)
+                        order.insert(contentsOf: pages.map(\.id), at: min((order.firstIndex(of: targetID) ?? position) + 1, order.count))
+                        storedDocuments[index].pageOrder = order
+                        storedDocuments[index].pages.replaceSubrange(position...position, with: pages)
+                    } else {
+                        storedDocuments[index].pageOrder = (storedDocuments[index].pageOrder ?? storedDocuments[index].pages.map(\.id)) + pages.map(\.id)
+                        storedDocuments[index].pages.append(contentsOf: pages)
+                    }
                 } else {
                     var document = manifest.document
                     document.pages = pages
-                    document.pageOrder = pages.map(\.id)
+                    let recoverable = pages.map(\.id) + (manifest.recycledItems ?? []).map { $0.page.id }
+                    var order: [UUID] = []
+                    for id in (manifest.document.pageOrder ?? []) + recoverable where recoverable.contains(id) && !order.contains(id) {
+                        order.append(id)
+                    }
+                    document.pageOrder = order
                     storedDocuments.insert(document, at: 0)
+                }
+                for item in manifest.recycledItems ?? [] where !storedRecycledItems.contains(where: { $0.id == item.id }) {
+                    storedRecycledItems.append(item)
                 }
             }
         }
@@ -344,11 +431,42 @@ final class ScanLibrary: ObservableObject {
         splitSpread: Bool,
         completion: @escaping (Result<Int, Error>) -> Void
     ) {
+        guard let data = image.jpegData(compressionQuality: 0.96) else {
+            completion(.failure(ScanLibraryError.invalidImage)); return
+        }
+        enqueueCapture(ScanCapturePayload(originalData: data, originalImage: image, croppedImage: image,
+                                           greenCorners: PagePoint.fullPage, splitSpread: splitSpread),
+                       completion: completion)
+    }
+
+    func enqueueCapture(_ payload: ScanCapturePayload, completion: @escaping (Result<Int, Error>) -> Void) {
+        enqueuePayload(payload, replacing: replacementTargetPageID) { completion($0.map(\.count)) }
+    }
+
+    func requestReplacement(pageID: UUID) throws {
+        guard activePages.contains(where: { $0.id == pageID }), pendingCaptureCount == 0 else {
+            throw ScanLibraryError.invalidPageSelection
+        }
+        replacementTargetPageID = pageID
+    }
+
+    func cancelReplacement() { replacementTargetPageID = nil }
+
+    func enqueueReplacement(pageID: UUID, payload: ScanCapturePayload,
+                            completion: @escaping (Result<UUID, Error>) -> Void) {
+        enqueuePayload(payload, replacing: pageID) { result in
+            completion(result.flatMap { ids in ids.first.map(Result.success) ?? .failure(ScanLibraryError.invalidImage) })
+        }
+    }
+
+    private func enqueuePayload(_ payload: ScanCapturePayload, replacing replacementID: UUID?,
+                                completion: @escaping (Result<[UUID], Error>) -> Void) {
         guard !persistenceLocked else {
             completion(.failure(ScanLibraryError.libraryUnavailable))
             return
         }
-        guard let document = activeDocument
+        let target = replacementID.flatMap { id in documents.first { $0.pages.contains { $0.id == id } } }
+        guard let document = replacementID == nil ? activeDocument : target
         else {
             completion(.failure(ScanLibraryError.noActiveDocument))
             return
@@ -369,8 +487,8 @@ final class ScanLibrary: ObservableObject {
             let capture: PreparedCapture
             do {
                 capture = try CaptureStorage.prepare(
-                    image, splitSpread: splitSpread, in: pagesURL,
-                    document: document, recoveryURL: recoveryURL
+                    payload, in: pagesURL, document: document, recoveryURL: recoveryURL,
+                    replacing: replacementID
                 )
             } catch {
                 DispatchQueue.main.sync {
@@ -389,19 +507,23 @@ final class ScanLibrary: ObservableObject {
                 MainActor.assumeIsolated {
                     if let self,
                        let documentIndex = self.documents.firstIndex(where: { $0.id == documentID }) {
-                        self.documents[documentIndex].pageOrder =
-                            (self.documents[documentIndex].pageOrder ?? self.documents[documentIndex].pages.map(\.id)) + capture.pages.map(\.id)
-                        self.documents[documentIndex].pages.append(contentsOf: capture.pages)
+                        let previousDocuments = self.documents, previousRecycle = self.recycledItems
                         do {
+                            try self.insertPreparedPages(capture.pages, in: documentIndex, replacing: replacementID)
                             try self.saveIndex()
+                            if let replacementID { self.ocrTokens.removeValue(forKey: replacementID) }
                             try? FileManager.default.removeItem(at: recoveryURL)
                             for page in capture.pages { self.scheduleOCR(for: page) }
                             if let warning = capture.warning {
                                 self.lastError = "已保留 \(capture.pages.count) 页，但部分图像保存未完成：\(warning)"
                                 self.lastErrorIsOCR = false
                             }
-                            self.completeCapture(.success(capture.pages.count), documentID: documentID, completion: completion)
+                            if self.replacementTargetPageID == replacementID { self.replacementTargetPageID = nil }
+                            self.completeCapture(.success(capture.pages.map(\.id)), documentID: documentID, completion: completion)
                         } catch {
+                            if replacementID != nil {
+                                self.documents = previousDocuments; self.recycledItems = previousRecycle
+                            }
                             // Keep both the in-memory pages and manifest for retry/restart.
                             self.completeCapture(.failure(error), documentID: documentID, completion: completion)
                         }
@@ -428,6 +550,7 @@ final class ScanLibrary: ObservableObject {
     func removePages(_ pageIDs: Set<UUID>) throws {
         guard !persistenceLocked else { throw ScanLibraryError.libraryUnavailable }
         guard let documentIndex = activeIndex else { throw ScanLibraryError.noActiveDocument }
+        guard (pendingCapturesByDocument[documents[documentIndex].id] ?? 0) == 0 else { throw ScanLibraryError.captureInProgress }
         guard !pageIDs.isEmpty else { return }
 
         let pages = documents[documentIndex].pages
@@ -469,7 +592,7 @@ final class ScanLibrary: ObservableObject {
                 documents.insert(ScanDocument(
                     id: item.documentID, title: item.documentTitle,
                     createdAt: item.documentCreatedAt, pages: [], watermarkText: item.watermarkText,
-                    pageOrder: item.documentPageOrder
+                    pageOrder: item.documentPageOrder, tags: item.documentTags ?? []
                 ), at: 0)
             }
             guard let index = documents.firstIndex(where: { $0.id == item.documentID }) else { continue }
@@ -514,9 +637,9 @@ final class ScanLibrary: ObservableObject {
             recycledItems = oldRecycle
             throw error
         }
-        let retained = Set(documents.flatMap(\.pages).map(\.imageFileName) + recycledItems.map { $0.page.imageFileName })
-        let files = removed.filter { !retained.contains($0.page.imageFileName) }
-            .flatMap { [imageURL(for: $0.page), thumbnailURL(for: $0.page)] }
+        let retained = referencedFileNames()
+        let names = Set(removed.flatMap { Array(DocumentArchive.files(for: $0.page)) }).subtracting(retained)
+        let files = names.map { pagesURL.appendingPathComponent($0) }
         // Enqueued exports retain their input files until they finish. An item is no
         // longer restorable once this explicit permanent-delete transaction commits.
         exportQueue.addOperation { [weak self] in
@@ -558,6 +681,309 @@ final class ScanLibrary: ObservableObject {
 
     func reprocessActiveDocumentOCR() { reprocessOCR() }
 
+    func sourceImage(for page: ScanPage) -> UIImage? {
+        let name = page.sourceImageFileName ?? page.imageFileName
+        return ImageEditProcessing.sourcePreview(at: pagesURL.appendingPathComponent(name))
+    }
+
+    func previewURLs(for page: ScanPage) -> (image: URL, source: URL?) {
+        (imageURL(for: page), page.sourceImageFileName.map { pagesURL.appendingPathComponent($0) })
+    }
+
+    func enqueueCrop(pageID: UUID, corners: [PagePoint], completion: @escaping (Result<UUID, Error>) -> Void) {
+        enqueueImageEdit(pageID: pageID, corners: corners, quarterTurns: nil, filter: nil, completion: completion)
+    }
+
+    func enqueueImageAdjustment(pageID: UUID, quarterTurns: Int, filter: PageImageFilter,
+                                completion: @escaping (Result<UUID, Error>) -> Void) {
+        enqueueImageEdit(pageID: pageID, corners: nil, quarterTurns: quarterTurns, filter: filter, completion: completion)
+    }
+
+    private func enqueueImageEdit(pageID: UUID, corners: [PagePoint]?, quarterTurns: Int?, filter: PageImageFilter?,
+                                  completion: @escaping (Result<UUID, Error>) -> Void) {
+        guard !persistenceLocked, let index = documents.firstIndex(where: { $0.pages.contains { $0.id == pageID } }),
+              let oldPage = documents[index].pages.first(where: { $0.id == pageID }) else {
+            completion(.failure(ScanLibraryError.invalidPageSelection)); return
+        }
+        guard (pendingCapturesByDocument[documents[index].id] ?? 0) == 0 else {
+            completion(.failure(ScanLibraryError.captureInProgress)); return
+        }
+        let document = documents[index]
+        let originalName = oldPage.sourceImageFileName ?? oldPage.imageFileName
+        let originalURL = pagesURL.appendingPathComponent(originalName)
+        let sourceIsValid = ImageEditProcessing.sourcePreview(at: originalURL, maximumSide: 32) != nil
+        let sourceName = sourceIsValid ? originalName : oldPage.imageFileName
+        let sourceURL = pagesURL.appendingPathComponent(sourceName)
+        let chosenCorners = corners ?? (sourceIsValid ? oldPage.cropCorners : nil) ?? PagePoint.fullPage
+        guard ImageEditProcessing.validCorners(chosenCorners) else {
+            completion(.failure(ScanLibraryError.invalidImage)); return
+        }
+        let turns = quarterTurns ?? oldPage.rotationQuarterTurns ?? 0
+        let chosenFilter = filter ?? oldPage.imageFilter ?? .original
+        pendingCaptureCount += 1
+        pendingCapturesByDocument[document.id, default: 0] += 1
+        let directory = pagesURL
+        let recoveryURL = rootURL.appendingPathComponent("pending-capture-\(UUID().uuidString).json")
+        exportQueue.addOperation { [weak self] in
+            let result: Result<ScanPage, Error>
+            do {
+                let image = try ImageEditProcessing.render(sourceURL: sourceURL, corners: chosenCorners,
+                                                           quarterTurns: turns, filter: chosenFilter)
+                let id = UUID()
+                let page = ScanPage(id: id, capturedAt: oldPage.capturedAt, imageFileName: "\(id.uuidString).jpg",
+                                    recognizedText: oldPage.isTextManuallyEdited ? oldPage.recognizedText : nil,
+                                    isTextManuallyEdited: oldPage.isTextManuallyEdited,
+                                    sourceImageFileName: sourceName, cropCorners: chosenCorners,
+                                    rotationQuarterTurns: ((turns % 4) + 4) % 4, imageFilter: chosenFilter,
+                                    layoutTextEdited: false)
+                try JSONEncoder().encode(CaptureRecovery(document: document, pages: [page], replacementPageID: pageID))
+                    .write(to: recoveryURL, options: .atomic)
+                try CaptureStorage.write(image, as: page, in: directory)
+                result = .success(page)
+            } catch { result = .failure(error) }
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    guard let self else { completion(.failure(ScanLibraryError.libraryUnavailable)); return }
+                    do {
+                        let page = try result.get()
+                        guard let current = self.documents.firstIndex(where: { $0.id == document.id }) else {
+                            throw ScanLibraryError.documentUnavailable
+                        }
+                        let previousDocuments = self.documents, previousRecycle = self.recycledItems
+                        do {
+                            try self.insertPreparedPages([page], in: current, replacing: pageID)
+                            try self.saveIndex()
+                            self.ocrTokens.removeValue(forKey: pageID)
+                        } catch {
+                            self.documents = previousDocuments; self.recycledItems = previousRecycle
+                            throw error
+                        }
+                        try? FileManager.default.removeItem(at: recoveryURL)
+                        if page.recognizedText == nil { self.scheduleOCR(for: page) }
+                        self.completeCapture(.success(page.id), documentID: document.id, completion: completion)
+                    } catch {
+                        self.completeCapture(.failure(error), documentID: document.id, completion: completion)
+                    }
+                }
+            }
+        }
+    }
+
+    func updateOCRLine(pageID: UUID, index: Int, text: String) throws {
+        guard !persistenceLocked, let doc = documents.firstIndex(where: { $0.pages.contains { $0.id == pageID } }),
+              let pageIndex = documents[doc].pages.firstIndex(where: { $0.id == pageID }),
+              let analysis = documents[doc].pages[pageIndex].analysis, analysis.lines.indices.contains(index)
+        else { throw ScanLibraryError.invalidPageSelection }
+        let oldPage = documents[doc].pages[pageIndex]
+        var lines = analysis.lines
+        lines[index] = OCRTextLine(text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  box: lines[index].box, confidence: 1, alternatives: [])
+        let updatedText = OCRParagraphFormatter.format(lines)
+        documents[doc].pages[pageIndex].analysis = OCRPageAnalysis(
+            lines: lines, text: updatedText, rawText: analysis.rawText,
+            visualFingerprint: analysis.visualFingerprint, firstParagraphEnd: analysis.firstParagraphEnd, imageSize: analysis.imageSize)
+        documents[doc].pages[pageIndex].recognizedText = Self.cleanedText(updatedText, removing: documents[doc].watermarkText)
+        documents[doc].pages[pageIndex].isTextManuallyEdited = true
+        documents[doc].pages[pageIndex].layoutTextEdited = true
+        documents[doc].pages[pageIndex].autoReviewPending = false
+        do { try saveIndex() } catch { documents[doc].pages[pageIndex] = oldPage; throw error }
+        ocrTokens.removeValue(forKey: pageID)
+        ocrRevision &+= 1
+    }
+
+    func updateTags(documentID: UUID, tags: [String]) throws {
+        guard !persistenceLocked, let index = documents.firstIndex(where: { $0.id == documentID }) else {
+            throw ScanLibraryError.documentUnavailable
+        }
+        let old = documents[index].tags
+        var cleaned: [String] = []
+        for tag in tags {
+            let trimmed = String(tag.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+            if !trimmed.isEmpty && !cleaned.contains(trimmed) { cleaned.append(trimmed) }
+            if cleaned.count == 30 { break }
+        }
+        documents[index].tags = cleaned
+        do { try saveIndex() } catch { documents[index].tags = old; throw error }
+    }
+
+    func searchDocuments(query: String) -> [ScanDocument] {
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !terms.isEmpty else { return documents }
+        return documents.filter { document in
+            let text = ([document.title] + document.tags + document.pages.compactMap(\.recognizedText)).joined(separator: "\n")
+            return terms.allSatisfy { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+    }
+
+    func enqueueImport(urls: [URL], into documentID: UUID? = nil,
+                       completion: @escaping (Result<ImportSummary, Error>) -> Void) {
+        guard !isImporting, pendingCaptureCount == 0, !persistenceLocked else {
+            completion(.failure(ScanLibraryError.captureInProgress)); return
+        }
+        let destinationID = documentID ?? createDocument()
+        guard let document = documents.first(where: { $0.id == destinationID }) else {
+            completion(.failure(ScanLibraryError.documentUnavailable)); return
+        }
+        isImporting = true; operationProgress = 0; operationMessage = "正在导入"
+        pendingCaptureCount += 1
+        pendingCapturesByDocument[destinationID, default: 0] += 1
+        let directory = pagesURL, recoveryDirectory = rootURL
+        storageQueue.addOperation { [weak self] in
+            let result: Result<ImportSummary, Error>
+            do {
+                let summary = try ImportProcessing.process(urls: urls, onImage: { image, _ in
+                    guard let data = image.jpegData(compressionQuality: 0.95) else { throw ScanLibraryError.invalidImage }
+                    let payload = ScanCapturePayload(originalData: data, originalImage: image, croppedImage: image,
+                                                     greenCorners: PagePoint.fullPage, splitSpread: false)
+                    let recoveryURL = recoveryDirectory.appendingPathComponent("pending-capture-\(UUID().uuidString).json")
+                    let capture = try CaptureStorage.prepare(payload, in: directory, document: document,
+                                                              recoveryURL: recoveryURL, automaticReview: false)
+                    try DispatchQueue.main.sync {
+                        try MainActor.assumeIsolated {
+                            guard let self, let index = self.documents.firstIndex(where: { $0.id == destinationID }) else {
+                                throw ScanLibraryError.documentUnavailable
+                            }
+                            try self.insertPreparedPages(capture.pages, in: index, replacing: nil)
+                            try self.saveIndex()
+                            try? FileManager.default.removeItem(at: recoveryURL)
+                            for page in capture.pages { self.scheduleOCR(for: page) }
+                        }
+                    }
+                }, progress: { fraction, message in
+                    DispatchQueue.main.sync {
+                        MainActor.assumeIsolated {
+                            self?.operationProgress = fraction; self?.operationMessage = message
+                        }
+                    }
+                })
+                result = .success(summary)
+            } catch { result = .failure(error) }
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    guard let self else { completion(result); return }
+                    self.isImporting = false; self.operationProgress = 1
+                    self.operationMessage = "导入完成"
+                    self.completeCapture(result, documentID: destinationID, completion: completion)
+                }
+            }
+        }
+    }
+
+    func enqueueDocumentBackup(documentID: UUID, completion: @escaping (Result<URL, Error>) -> Void) {
+        guard !isImporting, pendingCaptureCount == 0 else {
+            completion(.failure(ScanLibraryError.captureInProgress)); return
+        }
+        guard let document = documents.first(where: { $0.id == documentID }) else {
+            completion(.failure(ScanLibraryError.documentUnavailable)); return
+        }
+        let recycled = recycledItems.filter { $0.documentID == documentID }
+        let directory = pagesURL
+        let destination = exportFileURL(for: document, extension: "pageflowbackup")
+        isImporting = true; operationProgress = 0; operationMessage = "正在备份原图和文字"
+        exportQueue.addOperation { [weak self] in
+            let result: Result<URL, Error>
+            do {
+                try DocumentArchive.write(document: document, recycledItems: recycled, pagesURL: directory, to: destination)
+                result = .success(destination)
+            } catch { result = .failure(error) }
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    self?.isImporting = false; self?.operationProgress = 1; self?.operationMessage = "备份完成"
+                    completion(result)
+                }
+            }
+        }
+    }
+
+    func enqueueRestoreBackup(from source: URL, completion: @escaping (Result<UUID, Error>) -> Void) {
+        guard !isImporting, pendingCaptureCount == 0, !persistenceLocked else {
+            completion(.failure(ScanLibraryError.captureInProgress)); return
+        }
+        isImporting = true; operationProgress = 0; operationMessage = "正在验证和恢复备份"
+        let root = rootURL, directory = pagesURL
+        let staging = root.appendingPathComponent("restore-staging-\(UUID().uuidString)", isDirectory: true)
+        let recoveryURL = root.appendingPathComponent("pending-capture-\(UUID().uuidString).json")
+        exportQueue.addOperation { [weak self] in
+            let result: Result<(ScanDocument, [RecycledScanItem]), Error>
+            do {
+                let package = try DocumentArchive.read(from: source, into: staging)
+                let restored = try Self.remapBackup(package)
+                try JSONEncoder().encode(CaptureRecovery(document: restored.document, pages: restored.document.pages,
+                                                         recycledItems: restored.recycled,
+                                                         stagingDirectory: staging.lastPathComponent,
+                                                         assetMappings: restored.files))
+                    .write(to: recoveryURL, options: .atomic)
+                for (old, new) in restored.files {
+                    try FileManager.default.copyItem(at: staging.appendingPathComponent(old), to: directory.appendingPathComponent(new))
+                }
+                result = .success((restored.document, restored.recycled))
+            } catch {
+                if !FileManager.default.fileExists(atPath: recoveryURL.path) { try? FileManager.default.removeItem(at: staging) }
+                result = .failure(error)
+            }
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated {
+                    guard let self else { completion(.failure(ScanLibraryError.libraryUnavailable)); return }
+                    defer { self.isImporting = false; self.operationProgress = 1 }
+                    do {
+                        let (document, recycled) = try result.get()
+                        let previousDocuments = self.documents, previousRecycle = self.recycledItems
+                        let previousActive = self.activeDocumentID
+                        self.documents.insert(document, at: 0); self.recycledItems.append(contentsOf: recycled)
+                        self.activeDocumentID = document.id
+                        do { try self.saveIndex() } catch {
+                            self.documents = previousDocuments; self.recycledItems = previousRecycle
+                            self.activeDocumentID = previousActive; throw error
+                        }
+                        try? FileManager.default.removeItem(at: recoveryURL)
+                        try? FileManager.default.removeItem(at: staging)
+                        for page in document.pages where page.recognizedText == nil { self.scheduleOCR(for: page) }
+                        self.operationMessage = "已恢复为新任务"
+                        completion(.success(document.id))
+                    } catch {
+                        self.operationMessage = "恢复未完成，原任务未被覆盖"
+                        completion(.failure(error))
+                    }
+                }
+            }
+        }
+    }
+
+    nonisolated private static func remapBackup(_ package: DocumentArchive.Package)
+        throws -> (document: ScanDocument, recycled: [RecycledScanItem], files: [String: String]) {
+        let manifest = package.manifest
+        let allPages = manifest.document.pages + manifest.recycledItems.map(\.page)
+        let pageIDs = Dictionary(uniqueKeysWithValues: allPages.map { ($0.id, UUID()) })
+        var files = Dictionary(uniqueKeysWithValues: manifest.assets.map { ($0.name, "restored-\(UUID().uuidString).jpg") })
+        for page in allPages {
+            let thumbnail = (page.imageFileName as NSString).deletingPathExtension + "-thumb.jpg"
+            if files[thumbnail] != nil, let newImage = files[page.imageFileName] {
+                files[thumbnail] = (newImage as NSString).deletingPathExtension + "-thumb.jpg"
+            }
+        }
+        func mapped(_ page: ScanPage) -> ScanPage {
+            ScanPage(id: pageIDs[page.id]!, capturedAt: page.capturedAt, imageFileName: files[page.imageFileName]!,
+                     recognizedText: page.recognizedText, analysis: page.analysis,
+                     isTextManuallyEdited: page.isTextManuallyEdited, autoReviewPending: false,
+                     sourceImageFileName: page.sourceImageFileName.flatMap { files[$0] }, cropCorners: page.cropCorners,
+                     rotationQuarterTurns: page.rotationQuarterTurns, imageFilter: page.imageFilter,
+                     layoutTextEdited: page.layoutTextEdited)
+        }
+        let id = UUID()
+        var order = (manifest.document.pageOrder ?? allPages.map(\.id)).compactMap { pageIDs[$0] }
+        for value in allPages.compactMap({ pageIDs[$0.id] }) where !order.contains(value) { order.append(value) }
+        let document = ScanDocument(id: id, title: manifest.document.title + " · 恢复", createdAt: manifest.document.createdAt,
+                                    pages: manifest.document.pages.map(mapped), watermarkText: manifest.document.watermarkText,
+                                    pageOrder: order, tags: manifest.document.tags)
+        let recycled = manifest.recycledItems.map { item in
+            RecycledScanItem(id: UUID(), page: mapped(item.page), documentID: id, documentTitle: document.title,
+                             originalIndex: item.originalIndex, deletedAt: item.deletedAt, reason: item.reason,
+                             documentCreatedAt: document.createdAt, watermarkText: item.watermarkText,
+                             documentPageOrder: order, documentTags: document.tags)
+        }
+        return (document, recycled, files)
+    }
+
     func updateRecognizedText(_ text: String, for pageID: UUID) {
         guard !persistenceLocked,
               let documentIndex = activeIndex,
@@ -565,9 +991,9 @@ final class ScanLibrary: ObservableObject {
               documents[documentIndex].pages[pageIndex].recognizedText != nil
         else { return }
         let oldPage = documents[documentIndex].pages[pageIndex]
-        documents[documentIndex].pages[pageIndex].recognizedText =
-            text.trimmingCharacters(in: .whitespacesAndNewlines)
+        documents[documentIndex].pages[pageIndex].recognizedText = text
         documents[documentIndex].pages[pageIndex].isTextManuallyEdited = true
+        documents[documentIndex].pages[pageIndex].layoutTextEdited = false
         documents[documentIndex].pages[pageIndex].autoReviewPending = false
         guard queueIndexSave() else {
             documents[documentIndex].pages[pageIndex] = oldPage
@@ -589,6 +1015,7 @@ final class ScanLibrary: ObservableObject {
         }
         let oldPage = documents[documentIndex].pages[pageIndex]
         documents[documentIndex].pages[pageIndex].isTextManuallyEdited = false
+        documents[documentIndex].pages[pageIndex].layoutTextEdited = false
         documents[documentIndex].pages[pageIndex].recognizedText = nil
         documents[documentIndex].pages[pageIndex].autoReviewPending = false
         guard queueIndexSave() else {
@@ -806,10 +1233,10 @@ final class ScanLibrary: ObservableObject {
         )
     }
 
-    private func completeCapture(
-        _ result: Result<Int, Error>,
+    private func completeCapture<Value>(
+        _ result: Result<Value, Error>,
         documentID: UUID,
-        completion: (Result<Int, Error>) -> Void
+        completion: (Result<Value, Error>) -> Void
     ) {
         pendingCaptureCount -= 1
         pendingCapturesByDocument[documentID] = max(0, (pendingCapturesByDocument[documentID] ?? 1) - 1)
@@ -818,6 +1245,24 @@ final class ScanLibrary: ObservableObject {
             lastErrorIsOCR = false
         }
         completion(result)
+    }
+
+    private func insertPreparedPages(_ pages: [ScanPage], in documentIndex: Int, replacing pageID: UUID?) throws {
+        let old = documents[documentIndex]
+        var order = old.pageOrder ?? old.pages.map(\.id)
+        if let pageID {
+            guard pages.count == 1, let position = old.pages.firstIndex(where: { $0.id == pageID }) else {
+                throw ScanLibraryError.invalidPageSelection
+            }
+            recycledItems.append(recycleItem(old.pages[position], in: old, at: position, reason: .replaced))
+            documents[documentIndex].pages.replaceSubrange(position...position, with: pages)
+            let slot = order.firstIndex(of: pageID) ?? min(position, order.count)
+            order.insert(contentsOf: pages.map(\.id), at: min(slot + 1, order.count))
+        } else {
+            documents[documentIndex].pages.append(contentsOf: pages)
+            order.append(contentsOf: pages.map(\.id))
+        }
+        documents[documentIndex].pageOrder = order
     }
 
     private func encodedIndex() throws -> Data {
@@ -837,11 +1282,28 @@ final class ScanLibrary: ObservableObject {
         ))?.filter { $0.lastPathComponent.hasPrefix("pending-capture-") && $0.pathExtension == "json" } ?? []
         for url in pending {
             guard let data = try? Data(contentsOf: url),
-                  let manifest = try? JSONDecoder().decode(CaptureRecovery.self, from: data),
-                  manifest.pages.allSatisfy({ pageIDs.contains($0.id) })
+                  let manifest = try? JSONDecoder().decode(CaptureRecovery.self, from: data)
+            else { continue }
+            let expected = manifest.pages.map(\.id) + (manifest.recycledItems ?? []).map { $0.page.id }
+            guard !expected.isEmpty ? expected.allSatisfy({ pageIDs.contains($0) }) :
+                    (manifest.sourceFallback == nil && manifest.stagingDirectory != nil && documents.contains { $0.id == manifest.document.id })
             else { continue }
             try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    private func referencedFileNames() -> Set<String> {
+        var names = Set((documents.flatMap(\.pages) + recycledItems.map(\.page))
+            .flatMap { Array(DocumentArchive.files(for: $0)) })
+        let journals = (try? FileManager.default.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: nil)) ?? []
+        for url in journals where url.lastPathComponent.hasPrefix("pending-capture-") && url.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: url),
+                  let recovery = try? JSONDecoder().decode(CaptureRecovery.self, from: data) else { continue }
+            let pages = recovery.pages + (recovery.sourceFallback.map { [$0] } ?? []) + (recovery.recycledItems ?? []).map(\.page)
+            names.formUnion(pages.flatMap { Array(DocumentArchive.files(for: $0)) })
+            names.formUnion(recovery.assetMappings?.values.map { $0 } ?? [])
+        }
+        return names
     }
 
     @discardableResult
@@ -865,7 +1327,7 @@ final class ScanLibrary: ObservableObject {
             originalIndex: (document.pageOrder ?? document.pages.map(\.id)).firstIndex(of: page.id) ?? index,
             deletedAt: Date(), reason: reason,
             documentCreatedAt: document.createdAt, watermarkText: document.watermarkText,
-            documentPageOrder: document.pageOrder ?? document.pages.map(\.id)
+            documentPageOrder: document.pageOrder ?? document.pages.map(\.id), documentTags: document.tags
         )
     }
 
@@ -1006,6 +1468,25 @@ private enum OCRResult: Sendable {
 private struct CaptureRecovery: Codable {
     let document: ScanDocument
     let pages: [ScanPage]
+    let replacementPageID: UUID?
+    let sourceFallback: ScanPage?
+    let recycledItems: [RecycledScanItem]?
+    let stagingDirectory: String?
+    let assetMappings: [String: String]?
+
+    init(document: ScanDocument, pages: [ScanPage], replacementPageID: UUID? = nil,
+         sourceFallback: ScanPage? = nil, recycledItems: [RecycledScanItem]? = nil,
+         stagingDirectory: String? = nil, assetMappings: [String: String]? = nil) {
+        var metadata = document
+        metadata.pages = []
+        self.document = metadata
+        self.pages = pages
+        self.replacementPageID = replacementPageID
+        self.sourceFallback = sourceFallback
+        self.recycledItems = recycledItems
+        self.stagingDirectory = stagingDirectory
+        self.assetMappings = assetMappings
+    }
 }
 
 // Hand pose is only a conservative quality hint. Edge fingers holding a book,
@@ -1040,15 +1521,33 @@ private struct PreparedCapture {
 }
 
 private enum CaptureStorage {
-    static func prepare(_ image: UIImage, splitSpread: Bool, in directory: URL,
-                        document: ScanDocument, recoveryURL: URL) throws -> PreparedCapture {
+    static func write(_ image: UIImage, as page: ScanPage, in directory: URL) throws {
+        guard let data = image.jpegData(compressionQuality: 0.93),
+              let thumbnail = makeThumbnail(image)?.jpegData(compressionQuality: 0.78) else {
+            throw ScanLibraryError.invalidImage
+        }
+        try data.write(to: directory.appendingPathComponent(page.imageFileName), options: .atomic)
+        let name = (page.imageFileName as NSString).deletingPathExtension + "-thumb.jpg"
+        try thumbnail.write(to: directory.appendingPathComponent(name), options: .atomic)
+    }
+    static func prepare(_ payload: ScanCapturePayload, in directory: URL,
+                        document: ScanDocument, recoveryURL: URL, replacing: UUID? = nil,
+                        automaticReview: Bool = true) throws -> PreparedCapture {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let images = try PageImageProcessor.prepare(image, splitSpread: splitSpread)
+        let sourceName = "source-\(UUID().uuidString).jpg"
+        let fallback = ScanPage(id: UUID(), capturedAt: Date(), imageFileName: sourceName, recognizedText: nil,
+                                sourceImageFileName: sourceName, cropCorners: PagePoint.fullPage)
+        try JSONEncoder().encode(CaptureRecovery(document: document, pages: [], replacementPageID: replacing,
+                                                 sourceFallback: fallback))
+            .write(to: recoveryURL, options: .atomic)
+        try payload.originalData.write(to: directory.appendingPathComponent(sourceName), options: .atomic)
+        let images = try PageImageProcessor.prepareWithRegions(payload.croppedImage, splitSpread: replacing == nil && payload.splitSpread)
         var pages: [ScanPage] = []
 
         do {
-            for image in images {
+            for prepared in images {
                 try autoreleasepool {
+                    let image = prepared.image
                     guard let imageData = image.jpegData(compressionQuality: 0.93),
                           let thumbnailData = makeThumbnail(image)?.jpegData(compressionQuality: 0.78)
                     else { throw ScanLibraryError.invalidImage }
@@ -1057,14 +1556,17 @@ private enum CaptureStorage {
                     let page = ScanPage(
                         id: id, capturedAt: Date(),
                         imageFileName: "\(id.uuidString).jpg", recognizedText: nil,
-                        autoReviewPending: true
+                        autoReviewPending: automaticReview && replacing == nil,
+                        sourceImageFileName: sourceName,
+                        cropCorners: PageImageProcessor.sourceCorners(for: prepared.cornersInInput, in: payload.greenCorners)
                     )
                     let fullURL = directory.appendingPathComponent(page.imageFileName)
                     let smallURL = directory.appendingPathComponent("\(id.uuidString)-thumb.jpg")
                     // Record the intended page before its first durable image write.
                     // Startup ignores not-yet-written images and recovers all completed
                     // originals after interruption, even if a later thumbnail fails.
-                    let recovery = CaptureRecovery(document: document, pages: pages + [page])
+                    let recovery = CaptureRecovery(document: document, pages: pages + [page],
+                                                   replacementPageID: replacing, sourceFallback: fallback)
                     try JSONEncoder().encode(recovery).write(to: recoveryURL, options: .atomic)
                     try imageData.write(to: fullURL, options: .atomic)
                     pages.append(page)

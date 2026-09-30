@@ -36,14 +36,16 @@ struct OCRPageAnalysis: Codable, Equatable, Sendable {
     let rawText: String
     let visualFingerprint: [UInt8]
     let firstParagraphEnd: CGPoint?
+    let imageSize: CGSize?
 
     init(lines: [OCRTextLine], text: String, rawText: String,
-         visualFingerprint: [UInt8] = [], firstParagraphEnd: CGPoint? = nil) {
+         visualFingerprint: [UInt8] = [], firstParagraphEnd: CGPoint? = nil, imageSize: CGSize? = nil) {
         self.lines = lines
         self.text = text
         self.rawText = rawText
         self.visualFingerprint = visualFingerprint
         self.firstParagraphEnd = firstParagraphEnd
+        self.imageSize = imageSize
     }
 }
 
@@ -58,27 +60,35 @@ enum TextRecognition {
     /// Normal captures trust the camera's orientation metadata. A cheap text-box
     /// detector only invokes OCR direction probes when the printed rows are sideways.
     static func captureUprightImage(_ image: UIImage) throws -> UIImage {
+        try captureUprightResult(image).image
+    }
+
+    /// The rotation is explicit so a cropped leaf can be traced back to the full
+    /// camera original when the user edits its four corners later.
+    static func captureUprightResult(_ image: UIImage) throws
+        -> (image: UIImage, clockwiseQuarterTurns: Int) {
         let normalized = try normalize(image)
         guard let bitmap = normalized.cgImage else { throw ScanLibraryError.invalidImage }
         let geometry = textGeometry(in: bitmap)
         guard geometry.vertical >= 3, geometry.vertical > geometry.horizontal * 2 else {
-            return normalized
+            return (normalized, 0)
         }
-        // Orientation uncertainty must not discard a successfully acquired photo.
-        return (try? uprightImage(normalized)) ?? normalized
+        return (try? uprightResult(normalized)) ?? (normalized, 0)
     }
 
-    /// Call on the image-processing queue before splitting a book spread.
-    /// Metadata is normalized first. Uncertain orientation keeps the original image.
     static func uprightImage(_ image: UIImage) throws -> UIImage {
+        try uprightResult(image).image
+    }
+
+    private static func uprightResult(_ image: UIImage) throws
+        -> (image: UIImage, clockwiseQuarterTurns: Int) {
         let normalized = try normalize(image)
         guard let bitmap = normalized.cgImage else { throw ScanLibraryError.invalidImage }
         let probe = thumbnail(bitmap, maximumSide: 1100) ?? bitmap
         let initial = try orientationEvidence(probe, orientation: .up)
         if initial.horizontalLines >= 5 && initial.meanConfidence >= 0.78 {
-            return normalized
+            return (normalized, 0)
         }
-
         var bestOrientation = CGImagePropertyOrientation.up
         var best = initial
         for orientation in [CGImagePropertyOrientation.right, .left, .down] {
@@ -91,16 +101,16 @@ enum TextRecognition {
         guard bestOrientation != .up, best.horizontalLines >= 3,
               best.meanConfidence >= 0.55,
               best.score > max(initial.score * 1.5, initial.score + 25)
-        else { return normalized }
-
+        else { return (normalized, 0) }
         let uiOrientation: UIImage.Orientation
+        let turns: Int
         switch bestOrientation {
-        case .right: uiOrientation = .right
-        case .left: uiOrientation = .left
-        case .down: uiOrientation = .down
-        default: uiOrientation = .up
+        case .right: uiOrientation = .right; turns = 1
+        case .left: uiOrientation = .left; turns = 3
+        case .down: uiOrientation = .down; turns = 2
+        default: uiOrientation = .up; turns = 0
         }
-        return try normalize(UIImage(cgImage: bitmap, scale: 1, orientation: uiOrientation))
+        return (try normalize(UIImage(cgImage: bitmap, scale: 1, orientation: uiOrientation)), turns)
     }
 
     static func analyze(at url: URL) throws -> OCRPageAnalysis {
@@ -145,7 +155,8 @@ enum TextRecognition {
             text: OCRParagraphFormatter.format(lines),
             rawText: OCRParagraphFormatter.rawText(lines),
             visualFingerprint: fingerprint(bitmap),
-            firstParagraphEnd: OCRParagraphFormatter.firstParagraphEnd(lines)
+            firstParagraphEnd: OCRParagraphFormatter.firstParagraphEnd(lines),
+            imageSize: CGSize(width: bitmap.width, height: bitmap.height)
         )
     }
 
@@ -185,7 +196,7 @@ enum TextRecognition {
                   }), overlap(original.box, alternative.box) >= 0.65 else { return original }
             let lengthRatio = Double(min(original.text.count, alternative.text.count)) /
                 Double(max(1, max(original.text.count, alternative.text.count)))
-            let sameNumbers = original.text.filter(\.isNumber) == alternative.text.filter(\.isNumber)
+            let sameNumbers = PageDuplicateDetector.numericTokens(in: original.text) == PageDuplicateDetector.numericTokens(in: alternative.text)
             let replace = alternative.confidence >= original.confidence + 0.12 &&
                 alternative.confidence >= 0.80 && lengthRatio >= 0.80 && sameNumbers
             let chosen = replace ? alternative : original
@@ -591,7 +602,7 @@ enum PageDuplicateDetector {
         // Page numbers have already been excluded from analysis.text. A changed
         // amount, date or body number is evidence of different content, even when
         // the surrounding contract/template wording and image look identical.
-        guard numbers(in: current.text) == numbers(in: previous.text) else { return false }
+        guard numericTokens(in: current.text) == numericTokens(in: previous.text) else { return false }
         let ratio = Double(min(currentText.count, previousText.count)) /
             Double(max(currentText.count, previousText.count))
         guard ratio >= 0.90, similarity(currentText, previousText) >= 0.94,
@@ -619,9 +630,9 @@ enum PageDuplicateDetector {
         ))
     }
 
-    private static func numbers(in text: String) -> [String] {
+    static func numericTokens(in text: String) -> [String] {
         let folded = text.folding(options: [.widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-        guard let pattern = try? NSRegularExpression(pattern: #"\d+(?:[.,，．]\d+)*"#) else { return [] }
+        guard let pattern = try? NSRegularExpression(pattern: #"[-+−]?\d+(?:[.,，．:/]\d+)*[%％]?"#) else { return [] }
         return pattern.matches(in: folded, range: NSRange(folded.startIndex..., in: folded)).compactMap {
             Range($0.range, in: folded).map { String(folded[$0]) }
         }

@@ -7,11 +7,11 @@
 
 An iPhone client for continuous book-page and document scanning. Choose single-page or two-page-spread mode, tap **Start scanning**, and the rear camera continuously analyzes the scene. It captures a high-quality image when a page is stable, then continues after a new page is turned without requiring a shutter tap per page.
 
-PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
+PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
 
 ## Current work: five capture and export improvements
 
-This change is being submitted for cloud validation. The last validated release is `0.1.0 (11)`; its test result does not validate this new code.
+The five changes passed [build 12](https://github.com/HarvinX02/pageflow-ios/actions/runs/36705812217): 67 simulator tests, zero failures, signed packaging and successful TestFlight upload (code `fb20d19`, version `0.1.0 (12)`). The subsequent three rounds are being integrated and validated separately.
 
 | Requirement | Implementation and principle | Limits |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ Manually edited text uses the current text and explicit line breaks on its corre
 
 This iteration addresses sideways/spread OCR ordering, headers and footers inside body text, repeated capture, image exports, and recovery. Every successful photo starts a **one-second minimum interval**. Page-turn observations continue during that interval and automatic capture resumes without another Start tap.
 
-[GitHub Actions build 11](https://github.com/HarvinX02/pageflow-ios/actions/runs/36696664484) passed Xcode compilation, all 46 simulator tests (zero failures), signed archiving, IPA export, and TestFlight upload. The validated code commit is `e44811c`; the uploaded version is `0.1.0 (11)`, available for updating after Apple finishes processing. Real books, hand occlusion, and lighting still require physical-device validation.
+The previous iteration, [GitHub Actions build 11](https://github.com/HarvinX02/pageflow-ios/actions/runs/36696664484) passed Xcode compilation, all 46 simulator tests (zero failures), signed archiving, IPA export, and TestFlight upload. The validated code commit is `e44811c`; the uploaded version is `0.1.0 (11)`, available for updating after Apple finishes processing. Real books, hand occlusion, and lighting still require physical-device validation.
 
 Cloud compilation exposed an oversized SwiftUI expression in the page list. The list, rows, toolbar, confirmations, and alerts have been separated into views to reduce type-inference complexity while preserving behavior.
 
@@ -70,7 +70,7 @@ live video frame
   -> wait for a different page, then continue automatically
 ```
 
-- **Page outline**: `VNDetectRectanglesRequest` looks for four page corners. Single-page mode keeps at most one candidate; spread mode evaluates several candidates for adjacent, similar-sized pages.
+- **Page outline**: `VNDetectRectanglesRequest` looks for four page corners. Single-page candidates use view-center and reliable-gutter evidence; spread mode evaluates several candidates for adjacent, similar-sized pages.
 - **Text fallback**: when rectangles are repeatedly missing, a lower-frequency fast `VNRecognizeTextRequest` looks for sufficient text coverage. It temporarily uses the full frame as a candidate, helping pages whose edges are weak.
 - **Stability gate**: [AutoCaptureGate.swift](PageFlow/AutoCaptureGate.swift) compares corner movement and a low-resolution grayscale fingerprint. The first page needs about `0.28` seconds of stability; a later page needs about `0.36` seconds before a photo request.
 - **Duplicate prevention**: after capture, the state machine stores the page fingerprint and waits for a turn. Matching content is not captured again; only substantially different content starts a new stability window.
@@ -86,15 +86,13 @@ Portrait, upside-down portrait, and both landscape orientations are supported. A
 
 Landscape is recommended for spreads so both leaves and outer edges fit in frame. In landscape, the lower status area, thumbnails, and control area are hidden to maximize camera height. The top toolbar keeps mode selection and Start/Pause; **More** (`…`) contains Manual capture and Finish.
 
-### Previous perspective correction and spread splitting (superseded by the outline rules above)
+### Green-outline crop, centered single leaf, and spread splitting
 
-Spread captures retain the full frame until [PageImageProcessor.swift](PageFlow/PageImageProcessor.swift) handles text orientation and splitting. Previously the full-frame fallback could send an unsplit book to single-page OCR. Orientation now precedes leaf selection so one side is not cropped too early.
+`CameraScanner` freezes the live green quadrilateral when capture starts, compensates video/photo field-of-view differences from their aspect ratios, and applies Core Image `CIPerspectiveCorrection` in upright photo coordinates. The outline stays frozen while the photo is processed. Storage never redetects or tightens the outer crop. Video stabilization is disabled to reduce preview/photo framing differences.
 
-`TextRecognition.uprightImage` normalizes UIImage metadata, then probes text at a maximum side length of 1100 pixels. At least five horizontal lines and mean confidence ≥0.78 accept the current direction. Otherwise 90°, 180°, and 270° are compared; rotation requires at least three horizontal lines, confidence ≥0.55, and a score both 1.5 times the initial score and 25 points higher. Uncertain evidence preserves the current direction.
+Single-page mode prefers a rectangle containing the view center. A 24×32 grayscale grid seeks a persistent dark gutter across several rows in a whole-book candidate and retains the center-side leaf. A center too close to the gutter requires re-aiming; ordinary landscape paper without a reliable gutter keeps its full outline. In spread mode, after orientation checking, an aspect ratio above 1.12 permits a central-gutter split, falling back to the midpoint. Integer, disjoint regions cover every pixel, including odd widths.
 
-Vision searches up to eight rectangles at confidence ≥0.65. A pair needs aligned, similarly sized, horizontally separate leaves; both `CIPerspectiveCorrection` crops must succeed. Otherwise the processor tries a whole-spread rectangle. A source aspect ratio >1.12 permits splitting using a dark central gutter or the midpoint. Disjoint integer regions cover every column, including odd widths. Each leaf then attempts an outer-background crop; uncertain edges retain the available image. Narrow images are not forcibly halved.
-
-Curved gutters, glare, shadows, fingers, and incomplete page framing still affect results. An overhead stand, even light, and complete visible page edges substantially improve reliability.
+Ordinary upright captures only normalize camera metadata. Sideways text geometry triggers OCR direction comparisons at 90°/180°/270°. Rotation counts and leaf regions are inverse-mapped through the perspective transform to the complete camera original, so later four-corner editing starts from the correct leaf. Four-corner perspective correction cannot fully flatten curved book text. Movement between video detection and photo capture can still shift content.
 
 ### Local data, OCR, and paragraphs
 
@@ -138,15 +136,47 @@ Single/batch page deletion and job deletion move pages into the recycle bin, ret
 
 Backward decoding supplies defaults for fields missing in old indexes, including recycled items, OCR analysis, and edit flags. Upgrades do not force recognition over existing text. Delete, restore, and reorder transactions roll back in-memory changes if index commits fail. Permanent file cleanup shares a serial queue with exports, allowing queued exports to finish reading first. Recycled pages do not expire automatically and consume device storage until permanent deletion. Photos permanently deleted by older versions cannot be recovered.
 
-### Text-PDF preview and TXT export
+### Original-layout text PDF, preview, and TXT
 
-Finish stops automatic capture and waits for pending saves and OCR. After A4 or A5 is selected, `PDFExporter` uses CoreText and `UIGraphicsPDFRenderer` to paginate formatted paragraphs into selectable, copyable text-only PDF. PDFKit previews the file in-app. Closing preview exports nothing; only **Export PDF** opens the share sheet. TXT uses the same formatted text.
+Finish stops automatic scanning and waits for pending saves and any required OCR. `LayoutTextExporter` creates one A4/A5 PDF page per scan, fits the recognized image aspect ratio onto the paper, and draws filtered lines at their original relative coordinates using CoreText. This is selectable, copyable text with no scan bitmap. Blank or fully filtered scans keep their page position. Analysis records the actual recognized dimensions, including orientation rescue, avoiding the wrong portrait/landscape ratio.
+
+TXT groups geometric rows, estimates monospaced character units for indentation, column gaps and blank lines, and separates source pages with standard form-feed `\f`. It adds no invented page headings. PDF preserves approximate positions, not exact source fonts, table rules or illustrations. TXT has no fonts or paper coordinates; use a monospaced viewer.
+
+Line correction retains its box and exports at the same location. Free-form whole-page editing cannot reliably map text back to old boxes: it uses the current text and explicit line breaks on the corresponding page, resizing text to fit instead of exporting stale OCR. PDFKit provides an in-app preview and the share sheet opens only after Export.
 
 ### Cropped images, image PDF, and stitched images
 
 Image PDF places each saved scan on a paper page, preserving illustrations and layout. Separate-image export copies JPEGs in the current page order. Stitching arranges pages vertically on a 1242-pixel-wide canvas with proportional scaling and 16-pixel gaps. Each segment is at most 14000 pixels tall, about 17.4 megapixels; longer documents produce multiple segments. ImageIO decodes source images at the needed output size instead of allocating one unbounded book-sized bitmap. This is page cropping and stacking, not curved-page unwarping or panoramic blending.
 
 Image outputs have previews and actions to export all images or only the current image. Exports are temporary copies; closing a preview cleans the copies rather than library scans. OCR failure does not block image export. Pending storage or missing image files still produces an error.
+
+## Three rounds: workflow and implementation
+
+### Round 1: originals and adjustable crops
+
+Page actions also offer 90° rotation, original color, grayscale, high-contrast monochrome and mild enhancement. Each edit renders from the retained source and recipe, avoiding cumulative recompression. Monochrome means grayscale with contrast; it is not full adaptive binarization or curved-page flattening.
+
+The complete camera JPEG is stored separately from the green-outline result; two leaves share one source file. Saved scans still contain only the outline. **Pages → Image → Four-corner crop** loads the complete original, allowing corner adjustment and save. Coordinates use the upright image's top-left origin in 0…1. A non-intersecting convex quadrilateral and minimum area are validated again before saving. Older scans without a complete source can only edit their existing bitmap; lost borders cannot be recovered.
+
+A crop creates a new page version at the same position and places the old version in the recycle bin. The only original is never repeatedly recompressed. The library coordinates replacement, OCR and manual-text protection as a transaction. Capture recovery manifests contain document metadata and newly acquired pages, avoiding repeated writes of an entire book's historical OCR.
+
+### Round 2: comparison, correction, quality, and replacement scans
+
+Page detail compares the image and text and exposes uncertain-line alternatives. Line edits retain their boxes; whole-page editing allows free-form changes. OCR request tokens reject stale results. Enhanced recognition only rereads uncertain regions; changed signs, decimals and percentage markers require manual review.
+
+Quality reference measures Laplacian variance (detail strength), mean brightness, dark fraction and highlight fraction on a reduced grayscale image. It suggests checking blur, darkness and glare. White paper can produce highlights and blank pages have little detail, so these indicators never automatically delete pages and do not claim general occlusion detection.
+
+**Rescan to replace** returns to single-page capture, initially paused until the user aims and starts. Only this explicit one-page replacement flow pauses after one photo. Successful saving inserts the new page at the old position and recycles the old page; failure retains the old page. Cancel/completion restores the previous single/spread mode. Ordinary scanning remains continuous.
+
+### Round 3: search, tags, imports, and backups
+
+Scan jobs support title, tag and current-OCR search, excluding recycled content from normal results. Tags provide lightweight organization. **Import & Backup** accepts photos, image files and PDFs, processes them sequentially and bounds decoded size. PDF pages are rasterized at a maximum 3000-pixel side and enter the same local OCR pipeline; images honor EXIF orientation. Interactive forms, links and digital signatures are not retained. The backup stores imported scans, not the original PDF structure. Imports skip automatic duplicate/occlusion rejection. Errors are reported and successful partial imports remain available.
+
+A single `.pageflowbackup` contains document metadata, ordering, recognized text/geometry, crop information, scans, complete source images and that document's recycled pages. The format uses JSON Lines: a metadata manifest, asset records of at most 256 KiB per chunk encoded as base64, SHA-256 integrity checks, and an end marker to detect truncation. Only the current chunk remains in memory; base64 adds roughly one third to the file size. Restore validates versions, lengths, names and checksums, remaps identifiers, and creates a new document rather than overwriting current work. Backups are not separately encrypted; the user chooses where to share them. Store a backup outside the app before uninstalling.
+
+### Evaluation: curved books and additional formats
+
+Planar perspective correction and gutter splitting remove surroundings and retain sequence but cannot flatten a curved book surface. The next evaluation should measure baseline curvature on thick-book samples, compare text-baseline mesh warping with learned models, and accept a method only when glyph preservation, latency and memory are adequate. DOCX requires paragraph/style reconstruction; XLSX requires reliable row/column/cell structure. Changing a text file's extension provides neither. Cloud sync also needs accounts, conflict resolution and privacy design. These are evaluated follow-up directions, not shipped features in this iteration.
 
 ## Module map
 
@@ -156,7 +186,13 @@ Image outputs have previews and actions to export all images or only the current
 | [CameraScanner.swift](PageFlow/CameraScanner.swift) | Camera setup, live Vision analysis, orientation mapping, photo capture, perspective correction, and spread decisions. |
 | [AutoCaptureGate.swift](PageFlow/AutoCaptureGate.swift) | Stability, page-turn detection, duplicate prevention, and continuous-capture state machine. |
 | [OCRProcessing.swift](PageFlow/OCRProcessing.swift) | Text orientation, tilt compensation, block/row/paragraph order, marginal text, and complete-page duplicate checks. |
-| [PageImageProcessor.swift](PageFlow/PageImageProcessor.swift) | Orientation-normalized outline selection, perspective crops, and gap-free spread splitting. |
+| [PageImageProcessor.swift](PageFlow/PageImageProcessor.swift) | Orientation normalization, gap-free splitting, and inverse mapping to complete source images. |
+| [LayoutTextExporter.swift](PageFlow/LayoutTextExporter.swift) | Text-only PDF coordinates, TXT rows/spacing/page order, manual-edit compatibility. |
+| [ImageEditProcessing.swift](PageFlow/ImageEditProcessing.swift) | Source decoding, corner validation, perspective edits. |
+| [DocumentArchive.swift](PageFlow/DocumentArchive.swift) | Chunked backups, hashes, restore validation. |
+| [ImportProcessing.swift](PageFlow/ImportProcessing.swift) | Bounded image decoding and PDF page imports. |
+| [CropEditorView.swift](PageFlow/CropEditorView.swift) | Four-corner UI and image-quality references. |
+| [LibraryManagementViews.swift](PageFlow/LibraryManagementViews.swift) | Tags, files/photos import, document backup and restore. |
 | [ScanLibrary.swift](PageFlow/ScanLibrary.swift) | Local jobs, persistence, OCR, paragraph formatting, watermark text, deletion, PDF/TXT export. |
 | [PageViews.swift](PageFlow/PageViews.swift) | Scan jobs, page list, batch deletion, text review, and correction. |
 | [AutoCaptureGateTests.swift](PageFlowTests/AutoCaptureGateTests.swift) | Tests for auto capture, orientation mapping, paragraphs, PDFs, job deletion, and page deletion. |

@@ -68,6 +68,17 @@ struct ScannerCaptureRegion {
     let timestamp: TimeInterval
 }
 
+/// Original JPEG bytes retain their EXIF orientation. The image and corners describe the
+/// complete, metadata-upright photo; OCR never rotates this source/crop coordinate system.
+public struct ScanCapturePayload: @unchecked Sendable {
+    let originalData: Data
+    let originalImage: UIImage
+    let croppedImage: UIImage
+    /// Top-left origin, ordered top-left, top-right, bottom-right, bottom-left.
+    let greenCorners: [PagePoint]
+    let splitSpread: Bool
+}
+
 /// Normalized coordinates refer to the oriented camera image, with the origin at bottom left.
 enum ScannerCropGeometry {
     static func photoCorners(_ corners: [CGPoint], videoAspect: CGFloat, photoAspect: CGFloat) -> [CGPoint] {
@@ -155,8 +166,7 @@ public final class CameraScanner: ObservableObject {
     }
     @Published private(set) var frameOrientation = ScannerFrameOrientation.portrait
 
-    /// Bool carries the requested spread mode; storage verifies and splits after text orientation correction.
-    public var onCapture: ((UIImage, Bool) -> Void)?
+    public var onCapture: ((ScanCapturePayload) -> Void)?
     private var wantsRunning = false
     private var runToken = UUID()
 
@@ -232,9 +242,9 @@ public final class CameraScanner: ObservableObject {
             pageOutline = corners
         case .running(let running):
             isRunning = running
-        case .capture(let image, let confirmedSpread, let token):
+        case .capture(let payload, let token):
             if wantsRunning && token == runToken {
-                onCapture?(image, confirmedSpread)
+                onCapture?(payload)
             }
         case .capturing(let capturing, let token):
             if wantsRunning && token == runToken {
@@ -251,7 +261,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         case status(String)
         case outline([CGPoint]?)
         case running(Bool)
-        case capture(UIImage, Bool, UUID)
+        case capture(ScanCapturePayload, UUID)
         case capturing(Bool, UUID)
         case failure(String)
     }
@@ -619,7 +629,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                connection.isVideoRotationAngleSupported(orientation.photoRotationAngle) {
                 connection.videoRotationAngle = orientation.photoRotationAngle
             }
-            let settings = AVCapturePhotoSettings()
+            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
             settings.photoQualityPrioritization = .balanced
             settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
             let photoDelegate = PhotoCaptureDelegate { [weak self] data, error in
@@ -648,7 +658,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 gate.finishCapture(success: result != nil && error == nil,
                                    at: ProcessInfo.processInfo.systemUptime)
                 if let result, error == nil {
-                    emit(.capture(result.image, result.confirmedSpread, token))
+                    emit(.capture(result, token))
                     emit(.capturing(false, token))
                     emit(.status(storageBusy ? "正在保存扫描页" : "已扫描，翻页继续"))
                 } else {
@@ -665,7 +675,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
 
     private func correctedPage(
         from data: Data, scansSpread: Bool, region: ScannerCaptureRegion
-    ) -> (image: UIImage, confirmedSpread: Bool)? {
+    ) -> ScanCapturePayload? {
         guard let source = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
         let extent = source.extent
         let corners = ScannerCropGeometry.photoCorners(region.corners, videoAspect: region.videoAspect,
@@ -681,7 +691,14 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         ])
         guard let output = filter?.outputImage, output.extent.width > 100, output.extent.height > 100,
               let bitmap = ciContext.createCGImage(output, from: output.extent) else { return nil }
-        return (UIImage(cgImage: bitmap), scansSpread)
+        return ScanCapturePayload(
+            // Retain original bytes without rendering another full-resolution bitmap.
+            // The lazy CI image exposes the metadata-upright extent if a caller needs it.
+            originalData: data, originalImage: UIImage(ciImage: source, scale: 1, orientation: .up),
+            croppedImage: UIImage(cgImage: bitmap),
+            greenCorners: corners.map { PagePoint(x: Double($0.x), y: Double(1 - $0.y)) },
+            splitSpread: scansSpread
+        )
     }
 
     private func selectPage(

@@ -69,8 +69,16 @@ struct ContentView: View {
     @State private var errorMessage: String?
     @State private var recycleNotice: String?
     @State private var recycleNoticeID = UUID()
+    @State private var modeBeforeReplacement: ScanMode?
+    @State private var replacementIsSaving = false
 
-    private var navigationLocked: Bool { scanner.isCapturing || isPreparingPreview }
+    private var navigationLocked: Bool { scanner.isCapturing || isPreparingPreview || replacementIsSaving }
+
+    private var replacementPageNumber: Int? {
+        guard let pageID = library.replacementTargetPageID,
+              let index = library.activePages.firstIndex(where: { $0.id == pageID }) else { return nil }
+        return index + 1
+    }
 
     private var usesLandscapeScannerLayout: Bool {
         switch scanner.frameOrientation {
@@ -80,6 +88,10 @@ struct ContentView: View {
     }
 
     private var statusText: String {
+        if replacementIsSaving { return "正在保存重扫页，原页将在成功后移入回收站" }
+        if let number = replacementPageNumber, !scanner.autoEnabled {
+            return "重扫第 \(number) 页：对准单页后点击开始扫描"
+        }
         if isPreparingPreview {
             if library.pendingCaptureCount > 0 { return "正在保存扫描页" }
             if requestedPreview?.needsOCR == true && library.pendingOCRCount > 0 { return "正在识别文字" }
@@ -122,6 +134,20 @@ struct ContentView: View {
 
             VStack(spacing: 0) {
                 header
+                if let number = replacementPageNumber {
+                    HStack(spacing: 12) {
+                        Text(replacementIsSaving ? "正在替换第 \(number) 页" : "重扫第 \(number) 页 · 仅替换这一页")
+                            .font(.caption.weight(.semibold))
+                        Spacer(minLength: 0)
+                        Button("取消重扫") { cancelReplacement() }
+                            .font(.caption.weight(.semibold))
+                            .disabled(navigationLocked)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color.orange.opacity(0.7))
+                }
                 if let recycleNotice {
                     Text(recycleNotice)
                         .font(.caption)
@@ -167,6 +193,10 @@ struct ContentView: View {
         .onChange(of: pdfPreview?.id) { _, _ in updateCameraRunning() }
         .onChange(of: imagePreview?.id) { _, _ in updateCameraRunning() }
         .onChange(of: scanMode) { _, mode in scanner.scansSpread = (mode == .spread) }
+        .onChange(of: library.replacementTargetPageID) { _, target in
+            if target != nil { beginReplacement() }
+            else { finishReplacementMode() }
+        }
     }
 
     private var observedScanner: some View {
@@ -256,7 +286,7 @@ struct ContentView: View {
                     .frame(width: 42, height: 42)
             }
             .accessibilityLabel("扫描任务")
-            .disabled(navigationLocked)
+            .disabled(navigationLocked || library.replacementTargetPageID != nil)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("卷页扫描")
@@ -283,7 +313,7 @@ struct ContentView: View {
                 .frame(minWidth: 52, minHeight: 42)
             }
             .accessibilityLabel("查看已扫描的 \(library.activePages.count) 页")
-            .disabled(navigationLocked)
+            .disabled(navigationLocked || library.replacementTargetPageID != nil)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 15)
@@ -301,7 +331,7 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .frame(width: 132)
             .accessibilityLabel("扫描方式")
-            .disabled(navigationLocked || scanner.autoEnabled)
+            .disabled(navigationLocked || scanner.autoEnabled || library.replacementTargetPageID != nil)
 
             Button { scanner.autoEnabled.toggle() } label: {
                 Image(systemName: scanner.autoEnabled ? "pause.fill" : "play.fill")
@@ -326,7 +356,7 @@ struct ContentView: View {
                         showingFinishOptions = true
                     }
                 }
-                .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing))
+                .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing || library.replacementTargetPageID != nil))
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 20, weight: .medium))
@@ -373,7 +403,7 @@ struct ContentView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityLabel("扫描方式")
-                .disabled(navigationLocked || scanner.autoEnabled)
+                .disabled(navigationLocked || scanner.autoEnabled || library.replacementTargetPageID != nil)
 
                 Button {
                     scanner.autoEnabled.toggle()
@@ -398,7 +428,7 @@ struct ContentView: View {
                     controlLabel("square.stack", "页面")
                 }
                 .accessibilityLabel("整理扫描页面")
-                .disabled(navigationLocked)
+                .disabled(navigationLocked || library.replacementTargetPageID != nil)
 
                 Spacer()
 
@@ -422,7 +452,7 @@ struct ContentView: View {
                     controlLabel(isPreparingPreview ? "xmark" : "checkmark.circle",
                                  isPreparingPreview ? "取消" : "完成")
                 }
-                .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing))
+                .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing || library.replacementTargetPageID != nil))
                 .accessibilityLabel(isPreparingPreview ? "取消导出预览" : "完成扫描并选择导出格式")
             }
             .padding(.horizontal, 15)
@@ -443,7 +473,7 @@ struct ContentView: View {
                             .environmentObject(library)
                     }
                     .accessibilityLabel("查看第 \((library.activePages.firstIndex(of: page) ?? 0) + 1) 页")
-                    .disabled(navigationLocked)
+                    .disabled(navigationLocked || library.replacementTargetPageID != nil)
                 }
             }
             .padding(.vertical, 2)
@@ -478,15 +508,56 @@ struct ContentView: View {
         .frame(width: 58, height: 58)
     }
 
-    private func handleCapture(_ image: UIImage, isSpread: Bool) {
-        library.enqueueCapture(image, splitSpread: isSpread) { result in
+    private func handleCapture(_ payload: ScanCapturePayload) {
+        let replacing = library.replacementTargetPageID != nil
+        let pageNumber = replacementPageNumber
+        if replacing {
+            // Only an explicitly requested single-page replacement stops after one photo.
+            // Ordinary automatic scanning always remains enabled across captures.
+            scanner.autoEnabled = false
+            replacementIsSaving = true
+        }
+        library.enqueueCapture(payload) { result in
+            replacementIsSaving = false
             switch result {
             case .success:
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+                if replacing {
+                    recycleNotice = "第 \(pageNumber ?? 1) 页已重扫，原页已移入回收站"
+                    recycleNoticeID = UUID()
+                    finishReplacementMode()
+                }
             case .failure(let error):
-                errorMessage = "保存扫描页失败：\(error.localizedDescription)"
+                errorMessage = replacing
+                    ? "重扫页保存失败，原页仍然保留：\(error.localizedDescription)"
+                    : "保存扫描页失败：\(error.localizedDescription)"
             }
         }
+    }
+
+    private func beginReplacement() {
+        if modeBeforeReplacement == nil { modeBeforeReplacement = scanMode }
+        scanner.autoEnabled = false
+        scanMode = .single
+        scanner.scansSpread = false
+        showingPages = false
+        showingLibrary = false
+        updateCameraRunning()
+    }
+
+    private func finishReplacementMode() {
+        guard let previousMode = modeBeforeReplacement else { return }
+        scanner.autoEnabled = false
+        scanMode = previousMode
+        scanner.scansSpread = (previousMode == .spread)
+        modeBeforeReplacement = nil
+    }
+
+    private func cancelReplacement() {
+        guard !navigationLocked else { return }
+        scanner.autoEnabled = false
+        library.cancelReplacement()
+        finishReplacementMode()
     }
 
     private func updateCameraRunning() {

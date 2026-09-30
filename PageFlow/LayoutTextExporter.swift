@@ -15,9 +15,9 @@ enum LayoutTextExporter {
         let repeated = MarginalTextDetector.repeatedTexts(in: document.pages.compactMap(\.analysis))
         return document.pages.map { page in
             let sourceSize = imageSize(at: pagesURL.appendingPathComponent(page.imageFileName))
-            if !page.isTextManuallyEdited, let analysis = page.analysis {
+            if (!page.isTextManuallyEdited || page.layoutTextEdited == true), let analysis = page.analysis {
                 return PageTextLayout(
-                    sourceSize: sourceSize,
+                    sourceSize: analysis.imageSize ?? sourceSize,
                     lines: OCRParagraphFormatter.layoutLines(
                         analysis.lines, repeatedMarginalTexts: repeated, watermark: document.watermarkText
                     ),

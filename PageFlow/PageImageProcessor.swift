@@ -2,16 +2,86 @@ import UIKit
 
 /// Runs on the storage queue. The original camera frame is normalized before choosing a gutter.
 enum PageImageProcessor {
+    struct PreparedPage {
+        let image: UIImage
+        /// TL/TR/BR/BL corners, normalized in the metadata-upright input crop, top-left origin.
+        let cornersInInput: [PagePoint]
+    }
+
     static func prepare(_ image: UIImage, splitSpread: Bool) throws -> [UIImage] {
+        try prepareWithRegions(image, splitSpread: splitSpread).map(\.image)
+    }
+
+    static func prepareWithRegions(_ image: UIImage, splitSpread: Bool) throws -> [PreparedPage] {
         // Camera applies the live green outline once. Never choose another outer crop here.
-        let upright = try TextRecognition.captureUprightImage(image)
+        let result = try TextRecognition.captureUprightResult(image)
+        let upright = result.image
         guard let bitmap = upright.cgImage else { throw ScanLibraryError.invalidImage }
-        guard splitSpread, CGFloat(bitmap.width) / CGFloat(bitmap.height) > 1.12 else { return [upright] }
+        func inputCorners(_ region: CGRect) -> [PagePoint] {
+            let width = CGFloat(bitmap.width)
+            let height = CGFloat(bitmap.height)
+            return [CGPoint(x: region.minX / width, y: region.minY / height),
+                    CGPoint(x: region.maxX / width, y: region.minY / height),
+                    CGPoint(x: region.maxX / width, y: region.maxY / height),
+                    CGPoint(x: region.minX / width, y: region.maxY / height)].map {
+                unrotatedPoint($0, clockwiseQuarterTurns: result.clockwiseQuarterTurns)
+            }
+        }
+        guard splitSpread, CGFloat(bitmap.width) / CGFloat(bitmap.height) > 1.12 else {
+            return [PreparedPage(image: upright, cornersInInput: inputCorners(
+                CGRect(x: 0, y: 0, width: bitmap.width, height: bitmap.height)
+            ))]
+        }
         let gutter = gutterPosition(in: bitmap) ?? bitmap.width / 2
         return try splitRegions(width: bitmap.width, height: bitmap.height, gutter: gutter).map { region in
             guard let leaf = bitmap.cropping(to: region) else { throw ScanLibraryError.invalidImage }
-            return UIImage(cgImage: leaf)
+            return PreparedPage(image: UIImage(cgImage: leaf), cornersInInput: inputCorners(region))
         }
+    }
+
+    static func unrotatedPoint(_ point: CGPoint, clockwiseQuarterTurns: Int) -> PagePoint {
+        let turns = ((clockwiseQuarterTurns % 4) + 4) % 4
+        switch turns {
+        case 1: return PagePoint(x: Double(point.y), y: Double(1 - point.x))
+        case 2: return PagePoint(x: Double(1 - point.x), y: Double(1 - point.y))
+        case 3: return PagePoint(x: Double(1 - point.y), y: Double(point.x))
+        default: return PagePoint(x: Double(point.x), y: Double(point.y))
+        }
+    }
+
+    /// Projective mapping from the rectified green crop to the original photo. Linear
+    /// interpolation of a skewed page's edges would put the book gutter in the wrong place.
+    static func sourceCorners(for points: [PagePoint], in quad: [PagePoint]) -> [PagePoint] {
+        guard quad.count == 4 else { return [] }
+        let p0 = quad[0], p1 = quad[1], p2 = quad[2], p3 = quad[3]
+        let dx1 = p1.x - p2.x, dx2 = p3.x - p2.x
+        let dy1 = p1.y - p2.y, dy2 = p3.y - p2.y
+        let dx3 = p0.x - p1.x + p2.x - p3.x
+        let dy3 = p0.y - p1.y + p2.y - p3.y
+        let determinant = dx1 * dy2 - dx2 * dy1
+        let g: Double
+        let h: Double
+        if abs(dx3) < 1e-10 && abs(dy3) < 1e-10 {
+            g = 0; h = 0
+        } else {
+            guard abs(determinant) > 1e-10 else { return [] }
+            g = (dx3 * dy2 - dx2 * dy3) / determinant
+            h = (dx1 * dy3 - dx3 * dy1) / determinant
+        }
+        let a = p1.x - p0.x + g * p1.x
+        let b = p3.x - p0.x + h * p3.x
+        let d = p1.y - p0.y + g * p1.y
+        let e = p3.y - p0.y + h * p3.y
+        var result: [PagePoint] = []
+        for point in points {
+            let divisor = g * point.x + h * point.y + 1
+            guard divisor.isFinite, abs(divisor) > 1e-10 else { return [] }
+            let x = (a * point.x + b * point.y + p0.x) / divisor
+            let y = (d * point.x + e * point.y + p0.y) / divisor
+            guard x.isFinite, y.isFinite else { return [] }
+            result.append(PagePoint(x: min(1, max(0, x)), y: min(1, max(0, y))))
+        }
+        return result
     }
 
     /// Integer, disjoint regions cover every column exactly once; no gutter pixels disappear.

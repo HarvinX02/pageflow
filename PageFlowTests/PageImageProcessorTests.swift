@@ -85,4 +85,33 @@ final class PageImageProcessorTests: XCTestCase {
         XCTAssertEqual(pages[0].cgImage?.width, 120)
         XCTAssertEqual(pages[0].cgImage?.height, 180)
     }
+
+    func testRotatedLeafCornersMapBackToMetadataUprightOriginal() {
+        let point = CGPoint(x: 0.2, y: 0.3)
+        let clockwise = PageImageProcessor.unrotatedPoint(point, clockwiseQuarterTurns: 1)
+        XCTAssertEqual(clockwise.x, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(clockwise.y, 0.8, accuracy: 0.0001)
+        let upsideDown = PageImageProcessor.unrotatedPoint(point, clockwiseQuarterTurns: 2)
+        XCTAssertEqual(upsideDown.x, 0.8, accuracy: 0.0001)
+        XCTAssertEqual(upsideDown.y, 0.7, accuracy: 0.0001)
+        let counterclockwise = PageImageProcessor.unrotatedPoint(point, clockwiseQuarterTurns: 3)
+        XCTAssertEqual(counterclockwise.x, 0.7, accuracy: 0.0001)
+        XCTAssertEqual(counterclockwise.y, 0.2, accuracy: 0.0001)
+    }
+
+    func testSkewedBookLeafUsesProjectiveSourceMapping() {
+        let quad = [PagePoint(x: 0.1, y: 0.1), PagePoint(x: 0.9, y: 0.1),
+                    PagePoint(x: 0.7, y: 0.9), PagePoint(x: 0.3, y: 0.9)]
+        let unit = [PagePoint(x: 0, y: 0), PagePoint(x: 1, y: 0),
+                    PagePoint(x: 1, y: 1), PagePoint(x: 0, y: 1)]
+        let mapped = PageImageProcessor.sourceCorners(for: unit, in: quad)
+        XCTAssertEqual(mapped.count, 4)
+        for (actual, expected) in zip(mapped, quad) {
+            XCTAssertEqual(actual.x, expected.x, accuracy: 0.0001)
+            XCTAssertEqual(actual.y, expected.y, accuracy: 0.0001)
+        }
+        let center = PageImageProcessor.sourceCorners(for: [PagePoint(x: 0.5, y: 0.5)], in: quad)
+        XCTAssertEqual(center.first?.x ?? -1, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(center.first?.y ?? -1, 0.633333333, accuracy: 0.0001)
+    }
 }

@@ -3,6 +3,30 @@ import XCTest
 @testable import PageFlow
 
 final class LayoutTextExporterTests: XCTestCase {
+    func testLineCorrectionPreservesCoordinatesInsteadOfFreeFormFallback() {
+        let corrected = OCRPageAnalysis(lines: [line("Corrected amount", x: 0.25, y: 0.7, width: 0.5)],
+                                        text: "Corrected amount", rawText: "Corrected amount")
+        let page = ScanPage(id: UUID(), capturedAt: Date(), imageFileName: "corrected.jpg",
+                            recognizedText: "Corrected amount", analysis: corrected,
+                            isTextManuallyEdited: true, layoutTextEdited: true)
+        let document = ScanDocument(id: UUID(), title: "Correction", createdAt: Date(), pages: [page], watermarkText: nil)
+        let layout = LayoutTextExporter.snapshot(document, pagesURL: FileManager.default.temporaryDirectory)
+        XCTAssertNil(layout.first?.editedOrLegacyText)
+        XCTAssertEqual(layout.first?.lines.first?.box.minX, 0.25)
+        XCTAssertEqual(layout.first?.lines.first?.text, "Corrected amount")
+    }
+
+    func testLayoutUsesRecognizedOrientationDimensionsInsteadOfLegacyPhotoAspect() {
+        let analysis = OCRPageAnalysis(lines: [line("Upright", x: 0.1, y: 0.7, width: 0.5)],
+                                       text: "Upright", rawText: "Upright",
+                                       imageSize: CGSize(width: 1600, height: 1200))
+        let page = ScanPage(id: UUID(), capturedAt: Date(), imageFileName: "legacy.jpg",
+                            recognizedText: "Upright", analysis: analysis)
+        let document = ScanDocument(id: UUID(), title: "Rotated", createdAt: Date(), pages: [page], watermarkText: nil)
+        let snapshot = LayoutTextExporter.snapshot(document, pagesURL: FileManager.default.temporaryDirectory)
+        XCTAssertEqual(snapshot.first?.sourceSize, CGSize(width: 1600, height: 1200))
+    }
+
     func testTextKeepsScannedRowsIndentationBlankLinesAndPageBreaks() {
         let first = PageTextLayout(sourceSize: pageSize, lines: [
             line("NEXTBLOCK!", x: 0.10, y: 0.68, width: 0.60),

@@ -4,6 +4,27 @@ import XCTest
 @testable import PageFlow
 
 final class OCRQualityTests: XCTestCase {
+    func testDecimalSignAndPercentChangesRequireManualReview() {
+        let box = CGRect(x: 0.1, y: 0.5, width: 0.8, height: 0.04)
+        for pair in [("金额 12.00 元", "金额 120.0 元"),
+                     ("金额 -1200 元", "金额 +1200 元"),
+                     ("比例 10%", "比例 10")] {
+            let original = OCRTextLine(text: pair.0, box: box, confidence: 0.5)
+            let enhanced = OCRTextLine(text: pair.1, box: box, confidence: 0.99)
+            XCTAssertEqual(TextRecognition.reconcile(primary: [original], enhanced: [enhanced]).first?.text, pair.0)
+        }
+    }
+
+    func testLegacyAnalysisDecodesWithoutSourceDimensions() throws {
+        let analysis = OCRPageAnalysis(lines: [], text: "旧内容", rawText: "旧内容")
+        let data = try JSONEncoder().encode(analysis)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object.removeValue(forKey: "imageSize")
+        let legacy = try JSONDecoder().decode(OCRPageAnalysis.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(legacy.imageSize)
+        XCTAssertEqual(legacy.text, "旧内容")
+    }
+
     private let box = CGRect(x: 0.1, y: 0.5, width: 0.8, height: 0.03)
 
     func testClearerSecondPassCanCorrectLowConfidenceLineButRetainsReviewEvidence() {

@@ -31,125 +31,188 @@ struct DocumentLibraryView: View {
     @State private var renaming = false
     @State private var titleDraft = ""
     @State private var documentPendingDeletion: ScanDocument?
+    @State private var documentEditingTags: ScanDocument?
     @State private var errorMessage: String?
     @State private var showingRecycleBin = false
+    @State private var showingTransfer = false
+    @State private var searchText = ""
+    @State private var searchRevision = 0
+    @State private var searchResultIDs = Set<UUID>()
+    @State private var searching = false
+
+    private var filteredDocuments: [ScanDocument] {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? library.documents : library.documents.filter { searchResultIDs.contains($0.id) }
+    }
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(library.documents) { document in
-                    Button {
-                        library.selectDocument(document.id)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 20))
-                                .foregroundStyle(Color(red: 0.16, green: 0.48, blue: 0.32))
-                                .frame(width: 34)
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(document.title)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                                Text("\(document.pages.count) 页 · \(document.createdAt.formatted(date: .abbreviated, time: .omitted))")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if document.id == library.activeDocumentID {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
-                            }
-                        }
-                        .padding(.vertical, 5)
-                    }
-                    .contextMenu {
-                        Button("重命名", systemImage: "pencil") {
-                            library.selectDocument(document.id)
-                            titleDraft = document.title
-                            renaming = true
-                        }
-                        Button("删除任务", systemImage: "trash", role: .destructive) {
-                            documentPendingDeletion = document
-                        }
-                    }
-                    .swipeActions {
-                        Button(role: .destructive) {
-                            documentPendingDeletion = document
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
-                    }
-                }
+        NavigationStack { presentedLibrary }
+    }
+
+    private var presentedLibrary: some View {
+        confirmedLibrary
+            .sheet(isPresented: $showingRecycleBin) { RecycleBinView().environmentObject(library) }
+            .sheet(isPresented: $showingTransfer) { LibraryTransferView().environmentObject(library) }
+            .sheet(item: $documentEditingTags) { document in
+                DocumentTagsEditorView(documentID: document.id, tags: document.tags).environmentObject(library)
             }
+            .alert("操作未完成", isPresented: Binding(
+                get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { errorMessage = nil }
+            } message: { Text(errorMessage ?? "") }
+    }
+
+    private var confirmedLibrary: some View {
+        libraryList
             .navigationTitle("扫描任务")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("完成") { dismiss() }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { showingRecycleBin = true } label: {
-                        Image(systemName: "arrow.uturn.backward.circle")
-                    }
-                    .accessibilityLabel("回收站，\(library.recycledItems.count) 页")
-                    Button {
-                        documentPendingDeletion = library.activeDocument
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .accessibilityLabel("删除当前扫描任务")
-                    .disabled(library.activeDocument == nil || library.pendingCaptureCount > 0)
-                    Button {
-                        library.createDocument()
-                        dismiss()
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("新建扫描任务")
-                }
+            .searchable(text: $searchText, prompt: "搜索标题、标签或识别文字")
+            .onChange(of: library.documents) { _, _ in searchRevision &+= 1 }
+            .task(id: DocumentSearchKey(query: searchText, revision: searchRevision)) {
+                await updateSearchResults()
             }
+            .toolbar { libraryToolbar }
             .alert("任务名称", isPresented: $renaming) {
                 TextField("名称", text: $titleDraft)
                 Button("保存") { library.renameActiveDocument(titleDraft) }
                 Button("取消", role: .cancel) {}
             }
-            .confirmationDialog(
-                "删除“\(documentPendingDeletion?.title ?? "")”？",
-                isPresented: Binding(
-                    get: { documentPendingDeletion != nil },
-                    set: { if !$0 { documentPendingDeletion = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button("删除任务", role: .destructive) {
-                    guard let document = documentPendingDeletion else { return }
-                    do {
-                        try library.removeDocument(document.id)
-                    } catch {
-                        errorMessage = error.localizedDescription
-                    }
-                    documentPendingDeletion = nil
-                }
+            .confirmationDialog("删除“\(documentPendingDeletion?.title ?? "")”？", isPresented: Binding(
+                get: { documentPendingDeletion != nil }, set: { if !$0 { documentPendingDeletion = nil } }
+            ), titleVisibility: .visible) {
+                Button("删除任务", role: .destructive, action: deletePendingDocument)
                 Button("取消", role: .cancel) { documentPendingDeletion = nil }
             } message: {
                 Text("任务中的扫描页和文字将移入回收站，可以恢复。")
             }
-            .sheet(isPresented: $showingRecycleBin) {
-                RecycleBinView().environmentObject(library)
+    }
+
+    private var libraryList: some View {
+        List {
+            ForEach(filteredDocuments) { document in
+                documentButton(document)
             }
-            .alert("操作未完成", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("好", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
+        }
+        .overlay {
+            if searching { ProgressView("正在搜索") }
+            else if !searchText.isEmpty && filteredDocuments.isEmpty {
+                ContentUnavailableView.search(text: searchText)
             }
         }
     }
+
+    private func documentButton(_ document: ScanDocument) -> some View {
+        Button {
+            library.selectDocument(document.id)
+            dismiss()
+        } label: {
+            DocumentLibraryRow(document: document, selected: document.id == library.activeDocumentID)
+        }
+        .contextMenu {
+            Button("重命名", systemImage: "pencil") {
+                library.selectDocument(document.id)
+                titleDraft = document.title
+                renaming = true
+            }
+            Button("编辑标签", systemImage: "tag") { documentEditingTags = document }
+            Button("备份此任务", systemImage: "square.and.arrow.up") {
+                library.selectDocument(document.id)
+                showingTransfer = true
+            }
+            Button("删除任务", systemImage: "trash", role: .destructive) { documentPendingDeletion = document }
+        }
+        .swipeActions {
+            Button(role: .destructive) { documentPendingDeletion = document } label: {
+                Label("删除", systemImage: "trash")
+            }
+            Button { documentEditingTags = document } label: { Label("标签", systemImage: "tag") }
+                .tint(.blue)
+        }
+    }
+
+    @ToolbarContentBuilder private var libraryToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { Button("完成") { dismiss() } }
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Menu {
+                Button("导入与备份", systemImage: "square.and.arrow.down") { showingTransfer = true }
+                Button("回收站 · \(library.recycledItems.count) 页", systemImage: "arrow.uturn.backward.circle") {
+                    showingRecycleBin = true
+                }
+                if let document = library.activeDocument {
+                    Button("编辑当前任务标签", systemImage: "tag") { documentEditingTags = document }
+                }
+            } label: { Image(systemName: "ellipsis.circle") }
+            .accessibilityLabel("任务管理")
+            Button { documentPendingDeletion = library.activeDocument } label: { Image(systemName: "trash") }
+                .accessibilityLabel("删除当前扫描任务")
+                .disabled(library.activeDocument == nil || library.pendingCaptureCount > 0 || library.isImporting)
+            Button {
+                library.createDocument()
+                dismiss()
+            } label: { Image(systemName: "plus") }
+            .accessibilityLabel("新建扫描任务")
+        }
+    }
+
+    private func deletePendingDocument() {
+        guard let document = documentPendingDeletion else { return }
+        do { try library.removeDocument(document.id) }
+        catch { errorMessage = error.localizedDescription }
+        documentPendingDeletion = nil
+    }
+
+    @MainActor private func updateSearchResults() async {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { searchResultIDs = []; searching = false; return }
+        searching = true
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        let snapshot = library.documents
+        let matches = await Task.detached(priority: .userInitiated) {
+            let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+            return Set(snapshot.filter { document in
+                let parts = [document.title] + document.tags + document.pages.compactMap(\.recognizedText)
+                return terms.allSatisfy { term in
+                    parts.contains { $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+                }
+            }.map(\.id))
+        }.value
+        guard !Task.isCancelled, query == searchText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        searchResultIDs = matches
+        searching = false
+    }
 }
 
+private struct DocumentSearchKey: Equatable {
+    let query: String
+    let revision: Int
+}
+
+private struct DocumentLibraryRow: View {
+    let document: ScanDocument
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "doc.on.doc")
+                .font(.system(size: 20))
+                .foregroundStyle(Color(red: 0.16, green: 0.48, blue: 0.32))
+                .frame(width: 34)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(document.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
+                Text("\(document.pages.count) 页 · \(document.createdAt.formatted(date: .abbreviated, time: .omitted))")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                if !document.tags.isEmpty {
+                    Text(document.tags.map { "#" + $0 }.joined(separator: "  "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer()
+            if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+        }
+        .padding(.vertical, 5)
+    }
+}
 struct PageListView: View {
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.dismiss) private var dismiss
@@ -385,109 +448,165 @@ struct PageListView: View {
     }
 }
 
+private struct OCRReviewEntry: Identifiable {
+    let index: Int
+    let line: OCRTextLine
+    var id: Int { index }
+}
+
+private struct PageDetailAssets: @unchecked Sendable {
+    let image: UIImage?
+    let source: UIImage?
+    let quality: PageQualityReading?
+}
+
 private struct PageDetailView: View {
     @EnvironmentObject private var library: ScanLibrary
+    @Environment(\.dismiss) private var dismiss
     let pageID: UUID
+    @State private var editedPageID: UUID?
     @State private var selectedTab = 0
     @State private var image: UIImage?
+    @State private var sourceImage: UIImage?
+    @State private var initialCropCorners: [PagePoint]?
+    @State private var quality: PageQualityReading?
     @State private var showingTextEditor = false
+    @State private var showingAllLineEditor = false
     @State private var textDraft = ""
     @State private var showingRetryConfirmation = false
+    @State private var showingCropEditor = false
+    @State private var editingLine: OCRReviewEntry?
+    @State private var errorMessage: String?
+    @State private var adjustingImage = false
 
-    private var page: ScanPage? {
-        library.activePages.first { $0.id == pageID }
+    private var currentPageID: UUID { editedPageID ?? pageID }
+    private var page: ScanPage? { library.activePages.first { $0.id == currentPageID } }
+    private var pageNumber: Int { (library.activePages.firstIndex { $0.id == currentPageID } ?? 0) + 1 }
+    private var editingBusy: Bool { adjustingImage || library.pendingCaptureCount > 0 || library.isImporting }
+    private var lowConfidenceLines: [OCRReviewEntry] {
+        guard let page, (!page.isTextManuallyEdited || page.layoutTextEdited == true),
+              page.recognizedText != nil else { return [] }
+        return (page.analysis?.lines ?? []).enumerated().compactMap {
+            $0.element.confidence < 0.75 ? OCRReviewEntry(index: $0.offset, line: $0.element) : nil
+        }
     }
-
-    private var lowConfidenceLines: [OCRTextLine] {
-        guard let page, !page.isTextManuallyEdited, page.recognizedText != nil else { return [] }
-        return page.analysis?.lines.filter { $0.confidence < 0.75 } ?? []
-    }
-
     private var displayedText: String {
         if let text = page?.recognizedText { return text }
-        if library.isOCRFailed(pageID: pageID) {
-            return "文字识别失败，请点右上角菜单重新识别。扫描图片仍然保留，可导出图片 PDF 或图片。"
-        }
-        return "文字识别中"
+        return library.isOCRFailed(pageID: currentPageID)
+            ? "文字识别失败，可在菜单中重新识别；扫描图片仍可导出。" : "文字识别中"
     }
 
     var body: some View {
+        presentedDetail
+            .navigationTitle("第 \(pageNumber) 页")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { detailToolbar }
+            .task(id: currentPageID) { await loadImages() }
+            .interactiveDismissDisabled(adjustingImage)
+    }
+
+    private var presentedDetail: some View {
+        detailWithEditors
+            .sheet(isPresented: $showingAllLineEditor) {
+                OCRLinesCorrectionView(pageID: currentPageID).environmentObject(library)
+            }
+            .sheet(item: $editingLine) { entry in
+                OCRSingleLineEditor(pageID: currentPageID, entry: entry).environmentObject(library)
+            }
+            .confirmationDialog("重新识别此页？", isPresented: $showingRetryConfirmation,
+                                titleVisibility: .visible) {
+                Button("重新识别") { library.retryOCR(for: currentPageID, replacingManualText: true) }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("此页现有文字（包括手动修改）会被新的识别结果替换，扫描图片会保留。")
+            }
+            .alert("操作未完成", isPresented: Binding(
+                get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { errorMessage = nil }
+            } message: { Text(errorMessage ?? "") }
+    }
+
+    private var detailWithEditors: some View {
+        detailContent
+            .sheet(isPresented: $showingTextEditor) { fullTextEditor }
+            .sheet(isPresented: $showingCropEditor) {
+                if let sourceImage {
+                    CropEditorView(image: sourceImage, initialCorners: initialCropCorners) { corners, completion in
+                        library.enqueueCrop(pageID: currentPageID, corners: corners) { result in
+                            switch result {
+                            case .success(let newID): editedPageID = newID; completion(.success(()))
+                            case .failure(let error): completion(.failure(error))
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    private var detailContent: some View {
         VStack(spacing: 0) {
             Picker("查看内容", selection: $selectedTab) {
                 Text("图像").tag(0)
                 Text("文字").tag(1)
+                Text("对照").tag(2)
             }
             .pickerStyle(.segmented)
             .padding(14)
+            if selectedTab == 0 { imageTab }
+            else if selectedTab == 1 { recognizedTextView }
+            else { comparisonView }
+        }
+    }
 
-            if selectedTab == 0 {
-                GeometryReader { proxy in
-                    ScrollView([.vertical, .horizontal]) {
-                        if let image {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: proxy.size.width)
-                        } else {
-                            ProgressView()
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                        }
-                    }
-                    .background(Color(.secondarySystemBackground))
+    private var imageTab: some View {
+        VStack(spacing: 0) {
+            if let quality { PageQualityView(reading: quality).padding(.horizontal, 14).padding(.bottom, 10) }
+            scanImageView
+            HStack {
+                Button("手动裁剪", systemImage: "crop") { beginCrop() }
+                    .disabled(editingBusy || sourceImage == nil)
+                Spacer()
+                Button("重扫替换", systemImage: "camera") { requestReplacement() }
+                    .disabled(editingBusy)
+            }
+            .buttonStyle(.bordered)
+            .padding(14)
+            if adjustingImage {
+                ProgressView("正在调整图像…").padding(.bottom, 10)
+            }
+            if page?.isTextManuallyEdited == true {
+                Text("图像调整会保留已校对文字；调整后请再次核对文字与图像的位置。")
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.bottom, 10)
+            }
+        }
+    }
+
+    private var scanImageView: some View {
+        GeometryReader { proxy in
+            ScrollView([.vertical, .horizontal]) {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit().frame(width: proxy.size.width)
+                } else {
+                    ContentUnavailableView("暂无图像", systemImage: "photo")
+                        .frame(width: proxy.size.width, height: proxy.size.height)
                 }
+            }
+            .background(Color(.secondarySystemBackground))
+        }
+    }
+
+    private var comparisonView: some View {
+        GeometryReader { geometry in
+            if geometry.size.width > geometry.size.height {
+                HStack(spacing: 1) { scanImageView; recognizedTextView }
             } else {
-                recognizedTextView
-            }
-        }
-        .navigationTitle("第 \((library.activePages.firstIndex { $0.id == pageID } ?? 0) + 1) 页")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if selectedTab == 1 {
-                    Menu {
-                        Button("编辑文字", systemImage: "pencil") {
-                            beginTextEditing()
-                        }
-                        .disabled(page?.recognizedText == nil)
-                        Button("重新识别", systemImage: "text.viewfinder") {
-                            showingRetryConfirmation = true
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .accessibilityLabel("文字操作")
+                VStack(spacing: 1) {
+                    scanImageView.frame(height: geometry.size.height * 0.45)
+                    Divider()
+                    recognizedTextView
                 }
             }
-        }
-        .confirmationDialog("重新识别此页？", isPresented: $showingRetryConfirmation,
-                            titleVisibility: .visible) {
-            Button("重新识别") { library.retryOCR(for: pageID, replacingManualText: true) }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("此页现有文字（包括手动修改）会被新的识别结果替换，扫描图片会保留。")
-        }
-        .sheet(isPresented: $showingTextEditor) {
-            NavigationStack {
-                TextEditor(text: $textDraft)
-                    .font(.system(size: 16))
-                    .padding(12)
-                    .navigationTitle("校对文字")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("取消") { showingTextEditor = false }
-                        }
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("保存") {
-                                library.updateRecognizedText(textDraft, for: pageID)
-                                showingTextEditor = false
-                            }
-                        }
-                    }
-            }
-        }
-        .task(id: pageID) {
-            if let page { image = library.image(for: page) }
         }
     }
 
@@ -495,40 +614,140 @@ private struct PageDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if !lowConfidenceLines.isEmpty {
-                    OCRLineReviewHint(lines: lowConfidenceLines, onEdit: beginTextEditing)
+                    OCRLineReviewHint(lines: lowConfidenceLines, onEdit: beginTextEditing) { editingLine = $0 }
                 }
                 Text(displayedText)
-                    .font(.system(size: 15))
-                    .lineSpacing(5)
-                    .textSelection(.enabled)
+                    .font(.system(size: 15)).lineSpacing(5).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(20)
         }
     }
 
+    @ToolbarContentBuilder private var detailToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Button("手动四角裁剪", systemImage: "crop") { beginCrop() }
+                    .disabled(sourceImage == nil)
+                Button("重扫替换此页", systemImage: "camera") { requestReplacement() }
+                Button("顺时针旋转 90°", systemImage: "rotate.right") {
+                    adjustImage(quarterTurns: (page?.rotationQuarterTurns ?? 0) + 1)
+                }
+                Menu("图像颜色", systemImage: "camera.filters") {
+                    ForEach(PageImageFilter.allCases) { filter in
+                        Button {
+                            adjustImage(filter: filter)
+                        } label: {
+                            Label(filter.title, systemImage: (page?.imageFilter ?? .original) == filter ? "checkmark" : "circle")
+                        }
+                    }
+                }
+                Divider()
+                Button("逐行校对 · 保留原位置", systemImage: "text.badge.checkmark") { showingAllLineEditor = true }
+                    .disabled(page?.analysis == nil || page?.recognizedText == nil ||
+                              (page?.isTextManuallyEdited == true && page?.layoutTextEdited != true))
+                Button("编辑全文", systemImage: "pencil", action: beginTextEditing)
+                    .disabled(page?.recognizedText == nil)
+                Button("重新识别", systemImage: "text.viewfinder") { showingRetryConfirmation = true }
+            } label: { Image(systemName: "ellipsis.circle") }
+            .accessibilityLabel("扫描页操作")
+            .disabled(editingBusy || page == nil)
+        }
+    }
+
+    private var fullTextEditor: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Text("全文编辑按换行重新排版。需要保留原行位置时，请返回使用“逐行校对”。")
+                    .font(.caption).foregroundStyle(.secondary).padding(12)
+                TextEditor(text: $textDraft).font(.system(size: 16)).padding(12)
+            }
+            .navigationTitle("校对全文")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("取消") { showingTextEditor = false } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("保存") {
+                        library.updateRecognizedText(textDraft, for: currentPageID)
+                        showingTextEditor = false
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor private func loadImages() async {
+        image = nil
+        sourceImage = nil
+        initialCropCorners = nil
+        quality = nil
+        guard let page else { return }
+        let requestedID = currentPageID
+        let urls = library.previewURLs(for: page)
+        let loaded = await Task.detached(priority: .userInitiated) {
+            let preview = ImageEditProcessing.sourcePreview(at: urls.image, maximumSide: 2400)
+            let original = urls.source.flatMap { ImageEditProcessing.sourcePreview(at: $0, maximumSide: 2400) }
+            return PageDetailAssets(image: preview, source: original,
+                                    quality: preview.flatMap { PageQualityReading.measure($0) })
+        }.value
+        guard !Task.isCancelled, currentPageID == requestedID else { return }
+        image = loaded.image
+        if let original = loaded.source {
+            sourceImage = original
+            initialCropCorners = page.cropCorners
+        } else {
+            sourceImage = loaded.image
+        }
+        quality = loaded.quality
+    }
+
     private func beginTextEditing() {
         textDraft = page?.recognizedText ?? ""
         showingTextEditor = true
     }
+
+    private func beginCrop() {
+        guard !editingBusy else { return }
+        guard sourceImage != nil else { errorMessage = "无法读取裁剪原图，请尝试重扫此页。"; return }
+        showingCropEditor = true
+    }
+
+    private func adjustImage(quarterTurns: Int? = nil, filter: PageImageFilter? = nil) {
+        guard !editingBusy, let page else { return }
+        adjustingImage = true
+        library.enqueueImageAdjustment(pageID: currentPageID,
+                                       quarterTurns: quarterTurns ?? page.rotationQuarterTurns ?? 0,
+                                       filter: filter ?? page.imageFilter ?? .original) { result in
+            adjustingImage = false
+            switch result {
+            case .success(let newID): editedPageID = newID
+            case .failure(let error): errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func requestReplacement() {
+        guard !editingBusy else { return }
+        do { try library.requestReplacement(pageID: currentPageID); dismiss() }
+        catch { errorMessage = error.localizedDescription }
+    }
 }
 
 private struct OCRLineReviewHint: View {
-    let lines: [OCRTextLine]
+    let lines: [OCRReviewEntry]
     let onEdit: () -> Void
+    let onEditLine: (OCRReviewEntry) -> Void
     @State private var expanded = false
 
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("这些行建议对照原图核对。候选文字仅供参考，不会自动替换正文。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                ForEach(Array(lines.enumerated()), id: \.offset) { entry in
-                    OCRReviewLineRow(line: entry.element, number: entry.offset + 1)
+                Text("建议对照原图核对。逐行修改会保留原位置，候选内容不会自动替换正文。")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(lines) { entry in
+                    OCRReviewLineRow(entry: entry) { onEditLine(entry) }
                 }
-                Button("校对全文", systemImage: "pencil", action: onEdit)
-                    .buttonStyle(.bordered)
+                Button("编辑全文", systemImage: "pencil", action: onEdit).buttonStyle(.bordered)
             }
             .padding(.top, 10)
         } label: {
@@ -541,22 +760,18 @@ private struct OCRLineReviewHint: View {
 }
 
 private struct OCRReviewLineRow: View {
-    let line: OCRTextLine
-    let number: Int
-
+    let entry: OCRReviewEntry
+    let onEdit: () -> Void
     private var alternatives: [String] {
-        Array(line.alternatives.filter { !$0.isEmpty && $0 != line.text }.prefix(3))
+        Array(entry.line.alternatives.filter { !$0.isEmpty && $0 != entry.line.text }.prefix(3))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("建议核对 \(number) · 原识别内容")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(line.text)
-                .font(.subheadline)
-                .textSelection(.enabled)
+            Text("识别行 \(entry.index + 1)").font(.caption).foregroundStyle(.secondary)
+            Text(entry.line.text).font(.subheadline).textSelection(.enabled)
             if !alternatives.isEmpty { alternativeRows }
+            Button("修改这一行", systemImage: "pencil", action: onEdit).font(.subheadline)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, 4)
@@ -564,18 +779,89 @@ private struct OCRReviewLineRow: View {
 
     private var alternativeRows: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("其他候选")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Text("其他候选").font(.caption).foregroundStyle(.secondary)
             ForEach(Array(alternatives.enumerated()), id: \.offset) { entry in
-                Text("\(entry.offset + 1). \(entry.element)")
-                    .font(.subheadline)
-                    .textSelection(.enabled)
+                Text("\(entry.offset + 1). \(entry.element)").font(.subheadline).textSelection(.enabled)
             }
         }
     }
 }
 
+private struct OCRLinesCorrectionView: View {
+    @EnvironmentObject private var library: ScanLibrary
+    @Environment(\.dismiss) private var dismiss
+    let pageID: UUID
+    @State private var editingLine: OCRReviewEntry?
+    private var entries: [OCRReviewEntry] {
+        let lines = library.activePages.first { $0.id == pageID }?.analysis?.lines ?? []
+        return lines.enumerated().map { OCRReviewEntry(index: $0.offset, line: $0.element) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("逐行校对保留行框的位置与原页面顺序。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(entries) { entry in
+                    OCRReviewLineRow(entry: entry) { editingLine = entry }
+                }
+            }
+            .navigationTitle("逐行校对")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("完成") { dismiss() } } }
+            .sheet(item: $editingLine) { entry in
+                OCRSingleLineEditor(pageID: pageID, entry: entry).environmentObject(library)
+            }
+        }
+    }
+}
+
+private struct OCRSingleLineEditor: View {
+    @EnvironmentObject private var library: ScanLibrary
+    @Environment(\.dismiss) private var dismiss
+    let pageID: UUID
+    let entry: OCRReviewEntry
+    @State private var textDraft: String
+    @State private var errorMessage: String?
+
+    init(pageID: UUID, entry: OCRReviewEntry) {
+        self.pageID = pageID
+        self.entry = entry
+        _textDraft = State(initialValue: entry.line.text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("识别行 \(entry.index + 1)") {
+                    TextField("校对文字", text: $textDraft, axis: .vertical)
+                    Text("修改只作用于本行，PDF 继续使用原行的位置。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("修改这一行")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("保存", action: saveLine) }
+            }
+            .alert("校对未保存", isPresented: Binding(
+                get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("好", role: .cancel) { errorMessage = nil }
+            } message: { Text(errorMessage ?? "") }
+        }
+    }
+
+    private func saveLine() {
+        do {
+            try library.updateOCRLine(pageID: pageID, index: entry.index, text: textDraft)
+            dismiss()
+        } catch { errorMessage = error.localizedDescription }
+    }
+}
 struct RecycleBinView: View {
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.dismiss) private var dismiss
