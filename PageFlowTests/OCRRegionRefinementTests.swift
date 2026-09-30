@@ -77,7 +77,7 @@ final class OCRRegionRefinementTests: XCTestCase {
     }
 
     func testInterleavedColumnsMergeSpatiallyInsteadOfExhaustingRegionLimit() {
-        let lines = (0..<3).flatMap { index in
+        let lines: [OCRTextLine] = (0..<3).flatMap { index -> [OCRTextLine] in
             [CGFloat(0.06), CGFloat(0.58)].map { x in
                 OCRTextLine(text: "需要核对的正文行",
                             box: CGRect(x: x, y: 0.80 - CGFloat(index) * 0.06, width: 0.35, height: 0.025),
