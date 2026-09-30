@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import CoreImage
+import CoreMotion
 import ImageIO
 import UIKit
 import Vision
@@ -66,6 +67,91 @@ struct ScannerCaptureRegion {
     let corners: [CGPoint]
     let videoAspect: CGFloat
     let timestamp: TimeInterval
+}
+
+enum ScannerOrientationMode: String, CaseIterable, Identifiable {
+    case automatic, portrait, landscapeLeft, landscapeRight
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .automatic: return "自动方向"
+        case .portrait: return "固定竖屏"
+        case .landscapeLeft: return "固定横屏 · 左转"
+        case .landscapeRight: return "固定横屏 · 右转"
+        }
+    }
+
+    func resolved(automatic orientation: ScannerFrameOrientation) -> ScannerFrameOrientation {
+        switch self {
+        case .automatic: return orientation
+        case .portrait: return .portrait
+        case .landscapeLeft: return .landscapeLeft
+        case .landscapeRight: return .landscapeRight
+        }
+    }
+}
+
+/// Gravity remains available when the system locks the interface orientation. Near-flat
+/// readings and diagonal transitions deliberately preserve the last reliable direction.
+struct ScannerGravityOrientation {
+    private(set) var orientation: ScannerFrameOrientation = .portrait
+    private var pending: ScannerFrameOrientation?
+    private var pendingSince: TimeInterval = 0
+
+    mutating func observe(x: Double, y: Double, z: Double, timestamp: TimeInterval) -> ScannerFrameOrientation? {
+        guard x.isFinite, y.isFinite, z.isFinite, timestamp.isFinite,
+              hypot(x, y) >= 0.45, max(abs(x), abs(y)) >= 0.55,
+              abs(abs(x) - abs(y)) >= 0.15 else { pending = nil; return nil }
+        let candidate: ScannerFrameOrientation = abs(x) > abs(y)
+            ? (x < 0 ? .landscapeLeft : .landscapeRight)
+            : (y < 0 ? .portrait : .portraitUpsideDown)
+        guard candidate != orientation else { pending = nil; return orientation }
+        guard pending == candidate, timestamp >= pendingSince else {
+            pending = candidate; pendingSince = timestamp; return nil
+        }
+        guard timestamp - pendingSince >= 0.25 else { return nil }
+        orientation = candidate
+        pending = nil
+        return candidate
+    }
+}
+
+enum ScannerPageFingerprint {
+    static func sample(corners: [CGPoint], luminance: (CGPoint) -> UInt8) -> [UInt8] {
+        guard corners.count == 4 else { return [] }
+        func blend(_ a: CGPoint, _ b: CGPoint, _ fraction: CGFloat) -> CGPoint {
+            CGPoint(x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction)
+        }
+        var result: [UInt8] = []
+        result.reserveCapacity(24 * 32)
+        for row in 0..<32 {
+            for column in 0..<24 {
+                var total = 0
+                // Average across the cell's area. A 3x3-pixel point sample jumped between
+                // ink and white paper whenever Vision's corners moved by a few pixels.
+                for sy in 0..<8 {
+                    for sx in 0..<8 {
+                        let u = (CGFloat(column) + (CGFloat(sx) + 0.5) / 8) / 24 * 0.90 + 0.05
+                        let v = (CGFloat(row) + (CGFloat(sy) + 0.5) / 8) / 32 * 0.90 + 0.05
+                        let top = blend(corners[0], corners[1], u)
+                        let bottom = blend(corners[3], corners[2], u)
+                        total += Int(luminance(blend(top, bottom, v)))
+                    }
+                }
+                result.append(UInt8(total / 64))
+            }
+        }
+        return result
+    }
+
+    static func distance(_ first: [UInt8], _ second: [UInt8]) -> Double {
+        guard !first.isEmpty, first.count == second.count else { return 1 }
+        let firstMean = first.reduce(0.0) { $0 + Double($1) } / Double(first.count)
+        let secondMean = second.reduce(0.0) { $0 + Double($1) } / Double(second.count)
+        return zip(first, second).reduce(0.0) {
+            $0 + abs((Double($1.0) - firstMean) - (Double($1.1) - secondMean))
+        } / Double(first.count) / 255
+    }
 }
 
 /// Original JPEG bytes retain their EXIF orientation. The image and corners describe the
@@ -165,10 +251,16 @@ public final class CameraScanner: ObservableObject {
         didSet { pipeline.setScansSpread(scansSpread) }
     }
     @Published private(set) var frameOrientation = ScannerFrameOrientation.portrait
+    @Published var orientationMode = ScannerOrientationMode.automatic {
+        didSet { applyResolvedOrientation() }
+    }
 
     public var onCapture: ((ScanCapturePayload) -> Void)?
     private var wantsRunning = false
     private var runToken = UUID()
+    private let motionManager = CMMotionManager()
+    private var gravityOrientation = ScannerGravityOrientation()
+    private var lastPhysicalOrientation = ScannerFrameOrientation.portrait
 
     private lazy var pipeline = CameraCapturePipeline(session: session) { [weak self] event in
         if Thread.isMainThread {
@@ -188,6 +280,7 @@ public final class CameraScanner: ObservableObject {
     public func start() {
         if !wantsRunning { runToken = UUID() }
         wantsRunning = true
+        startMotionUpdates()
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             permissionDenied = false
@@ -219,6 +312,8 @@ public final class CameraScanner: ObservableObject {
         wantsRunning = false
         runToken = UUID()
         isCapturing = false
+        motionManager.stopDeviceMotionUpdates()
+        motionManager.stopAccelerometerUpdates()
         pipeline.stop()
     }
 
@@ -228,18 +323,60 @@ public final class CameraScanner: ObservableObject {
     }
 
     public func updateFrameOrientation(_ deviceOrientation: UIDeviceOrientation) {
-        guard let orientation = ScannerFrameOrientation(deviceOrientation: deviceOrientation),
-              orientation != frameOrientation else { return }
+        // Device notifications are only a fallback: rotation lock can keep them in portrait.
+        guard !motionManager.isDeviceMotionActive, !motionManager.isAccelerometerActive,
+              let orientation = ScannerFrameOrientation(deviceOrientation: deviceOrientation) else { return }
+        lastPhysicalOrientation = orientation
+        applyResolvedOrientation()
+    }
+
+    private func applyResolvedOrientation() {
+        // Freeze image/outline/photo coordinates until the in-flight photo has completed.
+        guard !isCapturing else { return }
+        let orientation = orientationMode.resolved(automatic: lastPhysicalOrientation)
+        guard orientation != frameOrientation else { return }
+        pageOutline = nil
         frameOrientation = orientation
         pipeline.setFrameOrientation(orientation)
+    }
+
+    private func startMotionUpdates() {
+        guard !motionManager.isDeviceMotionActive, !motionManager.isAccelerometerActive else { return }
+        if motionManager.isDeviceMotionAvailable {
+            motionManager.deviceMotionUpdateInterval = 0.1
+            motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+                guard let motion else { return }
+                Task { @MainActor [weak self] in
+                    self?.receiveGravity(x: motion.gravity.x, y: motion.gravity.y,
+                                         z: motion.gravity.z, timestamp: motion.timestamp)
+                }
+            }
+        } else if motionManager.isAccelerometerAvailable {
+            motionManager.accelerometerUpdateInterval = 0.1
+            motionManager.startAccelerometerUpdates(to: .main) { [weak self] sample, _ in
+                guard let sample else { return }
+                Task { @MainActor [weak self] in
+                    self?.receiveGravity(x: sample.acceleration.x, y: sample.acceleration.y,
+                                         z: sample.acceleration.z, timestamp: sample.timestamp)
+                }
+            }
+        }
+    }
+
+    private func receiveGravity(x: Double, y: Double, z: Double, timestamp: TimeInterval) {
+        guard wantsRunning else { return }
+        if let orientation = gravityOrientation.observe(x: x, y: y, z: z, timestamp: timestamp) {
+            lastPhysicalOrientation = orientation
+            applyResolvedOrientation()
+        }
     }
 
     private func receive(_ event: CameraCapturePipeline.Event) {
         switch event {
         case .status(let text):
             if statusText != text { statusText = text }
-        case .outline(let corners):
-            pageOutline = corners
+        case .outline(let corners, let orientation):
+            if orientation == frameOrientation { pageOutline = corners }
         case .running(let running):
             isRunning = running
         case .capture(let payload, let token):
@@ -249,6 +386,7 @@ public final class CameraScanner: ObservableObject {
         case .capturing(let capturing, let token):
             if wantsRunning && token == runToken {
                 isCapturing = capturing
+                if !capturing { applyResolvedOrientation() }
             }
         case .failure(let message):
             statusText = message
@@ -259,7 +397,7 @@ public final class CameraScanner: ObservableObject {
 private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     enum Event {
         case status(String)
-        case outline([CGPoint]?)
+        case outline([CGPoint]?, ScannerFrameOrientation)
         case running(Bool)
         case capture(ScanCapturePayload, UUID)
         case capturing(Bool, UUID)
@@ -294,6 +432,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
     // Mutated only on sessionQueue.
     private var configured = false
     private var activePhotoDelegates: [UUID: PhotoCaptureDelegate] = [:]
+    private var cameraDevice: AVCaptureDevice?
 
     // Mutated only on analysisQueue.
     private var gate = AutoCaptureGate()
@@ -301,14 +440,19 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
     private var storageBusy = false
     private var scansSpread = true
     private var frameOrientation = ScannerFrameOrientation.portrait
+    private var pendingFrameOrientation: ScannerFrameOrientation?
     private var activeToken: UUID?
     private var lastAnalyzedTime = -Double.infinity
     private var lastTextCheckTime = -Double.infinity
     private var textFallbackUntil = -Double.infinity
     private var missingRectangleFrames = 0
     private var lastOutcome: AutoCaptureGate.Outcome?
+    private var lastWaitingReason: AutoCaptureGate.WaitingReason?
+    private var lastDetectionHint: String?
     private var captureRegion: ScannerCaptureRegion?
     private var lockedCaptureRegion: ScannerCaptureRegion?
+    private var lastDetectedFrame: AutoCaptureGate.Observation?
+    private var detectionHint = "将书页放入取景框"
 
     init(session: AVCaptureSession, emit: @escaping (Event) -> Void) {
         self.session = session
@@ -322,7 +466,9 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 activeToken = token
                 gate.reset()
                 captureRegion = nil
+                lastDetectedFrame = nil
                 lockedCaptureRegion = nil
+                applyPendingFrameOrientation()
                 lastAnalyzedTime = -.infinity
                 lastTextCheckTime = -.infinity
                 textFallbackUntil = -.infinity
@@ -353,13 +499,15 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             activeToken = nil
             gate.reset()
             captureRegion = nil
+            lastDetectedFrame = nil
             lockedCaptureRegion = nil
+            applyPendingFrameOrientation()
             lastAnalyzedTime = -.infinity
             lastTextCheckTime = -.infinity
             textFallbackUntil = -.infinity
             missingRectangleFrames = 0
             lastOutcome = nil
-            emit(.outline(nil))
+            emit(.outline(nil, frameOrientation))
         }
         sessionQueue.async { [self] in
             if session.isRunning { session.stopRunning() }
@@ -373,8 +521,9 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             if !enabled {
                 gate.pause()
                 captureRegion = nil
+                lastDetectedFrame = nil
                 lastOutcome = nil
-                emit(.outline(nil))
+                emit(.outline(nil, frameOrientation))
             }
             emit(.status(storageBusy ? "正在保存扫描页" :
                 (enabled ? "将书页放入取景框" : "扫描已暂停")))
@@ -395,27 +544,38 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             scansSpread = enabled
             gate.reset()
             captureRegion = nil
+            lastDetectedFrame = nil
             lastTextCheckTime = -.infinity
             textFallbackUntil = -.infinity
             missingRectangleFrames = 0
             lastOutcome = nil
-            emit(.outline(nil))
+            emit(.outline(nil, frameOrientation))
         }
     }
 
     func setFrameOrientation(_ orientation: ScannerFrameOrientation) {
         analysisQueue.async { [self] in
-            guard frameOrientation != orientation else { return }
-            frameOrientation = orientation
-            // Keep the last captured fingerprint, but require a fresh stable view after rotation.
-            gate.pause()
-            captureRegion = nil
-            lastTextCheckTime = -.infinity
-            textFallbackUntil = -.infinity
-            missingRectangleFrames = 0
-            lastOutcome = nil
-            emit(.outline(nil))
+            pendingFrameOrientation = orientation
+            // A direction update can have been queued just before the main actor learned
+            // that this queue started a photo. Keep the locked outline in its old axes.
+            if lockedCaptureRegion == nil { applyPendingFrameOrientation() }
         }
+    }
+
+    private func applyPendingFrameOrientation() {
+        guard let orientation = pendingFrameOrientation else { return }
+        pendingFrameOrientation = nil
+        guard frameOrientation != orientation else { return }
+        frameOrientation = orientation
+        // Preserve duplicate/cooldown history, requiring a fresh stable view after rotation.
+        gate.pause()
+        captureRegion = nil
+        lastDetectedFrame = nil
+        lastTextCheckTime = -.infinity
+        textFallbackUntil = -.infinity
+        missingRectangleFrames = 0
+        lastOutcome = nil
+        emit(.outline(nil, frameOrientation))
     }
 
     func captureManually() {
@@ -454,6 +614,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         let input = try AVCaptureDeviceInput(device: camera)
         guard session.canAddInput(input) else { throw ScannerError.configurationFailed }
         session.addInput(input)
+        cameraDevice = camera
         guard session.canAddOutput(videoOutput) else { throw ScannerError.configurationFailed }
         session.addOutput(videoOutput)
         guard session.canAddOutput(photoOutput) else { throw ScannerError.configurationFailed }
@@ -518,6 +679,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         if timestamp < lastAnalyzedTime {
             gate.reset()
             captureRegion = nil
+            lastDetectedFrame = nil
             lastAnalyzedTime = -.infinity
         }
         guard timestamp - lastAnalyzedTime >= (autoEnabled ? 0.10 : 0.25) else { return }
@@ -532,6 +694,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         request.quadratureTolerance = 30
 
         var frame: AutoCaptureGate.Observation?
+        var detectedBoundary = false
+        detectionHint = scansSpread ? "未找到完整书页边界，请调整书本位置" : "未找到单页边界，请将取景中心对准目标纸页"
         let orientedAspect = orientation.orientedAspect(rawWidth: CVPixelBufferGetWidth(pixelBuffer),
                                                         rawHeight: CVPixelBufferGetHeight(pixelBuffer))
         do {
@@ -548,17 +712,17 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 if let fingerprint = pageFingerprint(pixelBuffer: pixelBuffer, corners: corners,
                                                      orientation: orientation) {
                     frame = .init(timestamp: timestamp, corners: corners, fingerprint: fingerprint)
+                    detectedBoundary = selection.shouldCrop
                 }
             }
             missingRectangleFrames = frame == nil ? missingRectangleFrames + 1 : 0
             if frame == nil && scansSpread {
                 if missingRectangleFrames >= 2 && timestamp - lastTextCheckTime >= 0.9 {
                     lastTextCheckTime = timestamp
-                    let textRequest = VNRecognizeTextRequest()
-                    textRequest.recognitionLevel = .fast
-                    textRequest.usesLanguageCorrection = false
-                    textRequest.automaticallyDetectsLanguage = true
-                    textRequest.minimumTextHeight = 0.012
+                    // Geometry is enough here; the fast OCR recognizer may not support
+                    // Chinese and used to reject a clearly visible page indefinitely.
+                    let textRequest = VNDetectTextRectanglesRequest()
+                    textRequest.reportCharacterBoxes = false
                     try handler.perform([textRequest])
                     let boxes = (textRequest.results ?? []).map(\.boundingBox).filter {
                         $0.width >= 0.06 && $0.height >= 0.008
@@ -584,20 +748,39 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             // A failed frame can be retried on the next analysis interval.
         }
 
+        // Brief rectangle dropouts must not continually restart a stable page's timer.
+        // Reuse at most 220 ms, and only after checking current image content at that region.
+        if !detectedBoundary, let previous = lastDetectedFrame,
+           timestamp - previous.timestamp <= 0.22,
+           let fingerprint = pageFingerprint(pixelBuffer: pixelBuffer, corners: previous.corners,
+                                             orientation: orientation),
+           ScannerPageFingerprint.distance(fingerprint, previous.fingerprint) < 0.035 {
+            frame = .init(timestamp: timestamp, corners: previous.corners, fingerprint: fingerprint)
+        }
+        if detectedBoundary { lastDetectedFrame = frame }
+        frame?.cameraIsFocusing = cameraDevice?.isAdjustingFocus ?? false
+
         captureRegion = frame.map { ScannerCaptureRegion(corners: $0.corners, videoAspect: orientedAspect, timestamp: timestamp) }
-        emit(.outline(lockedCaptureRegion?.corners ?? frame?.corners))
+        emit(.outline(lockedCaptureRegion?.corners ?? frame?.corners, orientation))
         let outcome = gate.observe(frame, autoEnabled: autoEnabled && !storageBusy)
-        if outcome != lastOutcome {
+        if outcome != lastOutcome || gate.waitingReason != lastWaitingReason || detectionHint != lastDetectionHint {
             lastOutcome = outcome
+            lastWaitingReason = gate.waitingReason
+            lastDetectionHint = detectionHint
             let message: String
             if storageBusy {
                 message = "正在保存扫描页"
             } else {
-                switch outcome {
-                case .searching: message = scansSpread ? "将书页放入取景框" : "请将取景中心对准书脊一侧的单页"
-                case .holdStill: message = "保持书页稳定"
-                case .waitingForTurn: message = autoEnabled ? "已扫描，翻页继续" : "扫描已暂停"
-                case .capturing, .captureNow: message = "正在扫描"
+                switch gate.waitingReason {
+                case .noPage: message = detectionHint
+                case .pageTooSmall: message = "书页在画面中偏小，请靠近一些"
+                case .cornersMoving: message = "纸页边缘仍在移动，请短暂保持稳定"
+                case .contentsMoving: message = "纸页内容仍在变化，请等翻页结束"
+                case .focusing: message = "对焦时画面仍在变化，请保持距离；持续等待可点补扫"
+                case .stabilizing: message = "已找到书页，正在确认稳定"
+                case .unchangedPage: message = autoEnabled ? "与上一页相同，请翻页；重复扫描可点补扫" : "扫描已暂停"
+                case .disabled: message = "扫描已暂停，点击开始扫描"
+                case .capturing: message = "正在扫描"
                 case .coolingDown: message = "已扫描，1 秒间隔中，继续翻页"
                 }
             }
@@ -615,7 +798,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         orientation: ScannerFrameOrientation
     ) {
         lockedCaptureRegion = region
-        emit(.outline(region.corners))
+        emit(.outline(region.corners, orientation))
         emit(.capturing(true, token))
         sessionQueue.async { [self] in
             let requestID = UUID()
@@ -657,6 +840,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 lockedCaptureRegion = nil
                 gate.finishCapture(success: result != nil && error == nil,
                                    at: ProcessInfo.processInfo.systemUptime)
+                applyPendingFrameOrientation()
                 if let result, error == nil {
                     emit(.capture(result, token))
                     emit(.capturing(false, token))
@@ -732,7 +916,10 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 if let region = ScannerCropGeometry.singlePageRegion(corners(book), gutter: gutter) {
                     return (region, true, false)
                 }
+                detectionHint = "书脊位于取景中心，请将中心移向要扫描的一页"
+                return nil
             }
+            detectionHint = "已找到纸页，请将目标页移到取景中心"
             return nil
         }
 
@@ -794,39 +981,22 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 : CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
         let bytes = address.assumingMemoryBound(to: UInt8.self)
 
-        func blend(_ a: CGPoint, _ b: CGPoint, _ fraction: CGFloat) -> CGPoint {
-            CGPoint(x: a.x + (b.x - a.x) * fraction,
-                    y: a.y + (b.y - a.y) * fraction)
-        }
         func luminance(x: Int, y: Int) -> Int {
             let offset = y * stride + (planar ? x : x * 4)
             if planar { return Int(bytes[offset]) }
             return (29 * Int(bytes[offset]) + 150 * Int(bytes[offset + 1])
                 + 77 * Int(bytes[offset + 2])) >> 8
         }
-
-        let columns = 24
-        let rows = 32
-        var fingerprint: [UInt8] = []
-        fingerprint.reserveCapacity(columns * rows)
-        for row in 0..<rows {
-            for column in 0..<columns {
-                let u = (CGFloat(column) + 0.5) / CGFloat(columns) * 0.90 + 0.05
-                let v = (CGFloat(row) + 0.5) / CGFloat(rows) * 0.90 + 0.05
-                let top = blend(corners[0], corners[1], u)
-                let bottom = blend(corners[3], corners[2], u)
-                let point = blend(top, bottom, v)
-                let devicePoint = orientation.captureDevicePoint(fromVisionPoint: point)
-                let x = min(max(Int((devicePoint.x * CGFloat(width - 1)).rounded()), 1), width - 2)
-                let y = min(max(Int((devicePoint.y * CGFloat(height - 1)).rounded()), 1), height - 2)
-                var total = 0
-                for dy in -1...1 {
-                    for dx in -1...1 { total += luminance(x: x + dx, y: y + dy) }
-                }
-                fingerprint.append(UInt8(total / 9))
+        return ScannerPageFingerprint.sample(corners: corners) { point in
+            let devicePoint = orientation.captureDevicePoint(fromVisionPoint: point)
+            let x = min(max(Int((devicePoint.x * CGFloat(width - 1)).rounded()), 1), width - 2)
+            let y = min(max(Int((devicePoint.y * CGFloat(height - 1)).rounded()), 1), height - 2)
+            var total = 0
+            for dy in -1...1 {
+                for dx in -1...1 { total += luminance(x: x + dx, y: y + dy) }
             }
+            return UInt8(total / 9)
         }
-        return fingerprint
     }
 }
 

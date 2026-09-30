@@ -4,8 +4,10 @@ import Foundation
 /// Runs on the video analysis queue. Timestamps must come from one monotonic clock.
 struct AutoCaptureGate {
     static let minimumCaptureInterval: TimeInterval = 1.0
+    static let minimumPageArea: CGFloat = 0.12
     private static let firstPageSettleTime: TimeInterval = 0.28
     private static let nextPageSettleTime: TimeInterval = 0.36
+    private static let contentChangeSettleTime: TimeInterval = 0.60
 
     struct Observation {
         let timestamp: TimeInterval
@@ -13,6 +15,7 @@ struct AutoCaptureGate {
         let corners: [CGPoint]
         /// Grayscale samples resampled into a page-relative grid.
         let fingerprint: [UInt8]
+        var cameraIsFocusing: Bool = false
     }
 
     enum Outcome: Equatable {
@@ -23,6 +26,12 @@ struct AutoCaptureGate {
         case captureNow
         case coolingDown
     }
+
+    enum WaitingReason: Equatable {
+        case noPage, pageTooSmall, cornersMoving, contentsMoving, focusing
+        case stabilizing, unchangedPage, disabled, coolingDown, capturing
+    }
+    private(set) var waitingReason = WaitingReason.noPage
 
     private struct Sample {
         let timestamp: TimeInterval
@@ -38,6 +47,7 @@ struct AutoCaptureGate {
     private var pendingFingerprint: [UInt8]?
     private var sawTurn = false
     private var sawPhysicalTurn = false
+    private var contentChangeSince: TimeInterval?
     private var captureInProgress = false
     private var cooldownUntil: TimeInterval = -.infinity
 
@@ -54,14 +64,19 @@ struct AutoCaptureGate {
         missingFrames = 0
         sawTurn = false
         sawPhysicalTurn = false
+        contentChangeSince = nil
     }
 
     mutating func observe(_ observation: Observation?, autoEnabled: Bool) -> Outcome {
         guard let observation,
               observation.corners.count == 4,
               !observation.fingerprint.isEmpty,
-              pageArea(observation.corners) >= 0.12 else {
+              Self.pageArea(observation.corners) >= Self.minimumPageArea else {
+            waitingReason = observation.map {
+                $0.corners.count == 4 && !$0.fingerprint.isEmpty ? .pageTooSmall : .noPage
+            } ?? .noPage
             missingFrames += 1
+            contentChangeSince = nil
             if missingFrames >= 2 {
                 previous = nil
                 stableSince = nil
@@ -78,12 +93,16 @@ struct AutoCaptureGate {
             fingerprint: observation.fingerprint
         )
 
+        var movementReason: WaitingReason?
         if let previous {
             let cornerMotion = maximumCornerMotion(previous.corners, current.corners)
             let imageMotion = fingerprintDistance(previous.fingerprint, current.fingerprint)
             if cornerMotion > 0.03 || imageMotion > 0.075 || current.timestamp < previous.timestamp {
+                movementReason = cornerMotion > 0.03 ? .cornersMoving : .contentsMoving
+                if observation.cameraIsFocusing { movementReason = .focusing }
                 stableSince = current.timestamp
                 stableFrames = 1
+                contentChangeSince = nil
                 if capturedFingerprint != nil && (cornerMotion > 0.045 || imageMotion > 0.095) {
                     sawTurn = true
                 }
@@ -99,28 +118,51 @@ struct AutoCaptureGate {
         }
         previous = current
 
-        if captureInProgress { return .capturing }
+        if captureInProgress { waitingReason = .capturing; return .capturing }
 
         if let capturedFingerprint {
             let difference = fingerprintDistance(capturedFingerprint, current.fingerprint)
+            if difference >= 0.008, isGlobalToneChange(capturedFingerprint, current.fingerprint) {
+                sawTurn = false
+                sawPhysicalTurn = false
+                contentChangeSince = nil
+                waitingReason = .unchangedPage
+                return .waitingForTurn
+            }
             if difference > 0.085 { sawTurn = true }
             if difference < 0.008 && stableFrames >= 3 {
                 sawTurn = false
                 sawPhysicalTurn = false
             }
+            // A fast page turn can occur entirely between analyzed frames. Require a
+            // sustained, distributed change in print structure, not just elapsed time.
+            // Affine exposure/contrast changes and a few shifted edges do not qualify.
+            if movementReason == nil, difference >= 0.018,
+               hasStructuralChange(capturedFingerprint, current.fingerprint) {
+                if contentChangeSince == nil { contentChangeSince = current.timestamp }
+            } else {
+                contentChangeSince = nil
+            }
+            let sustainedContentChange = contentChangeSince.map {
+                current.timestamp - $0 >= Self.contentChangeSettleTime && stableFrames >= 4
+            } ?? false
             // Similar book layouts need less residual change after an observed page turn.
             // Without that evidence, small exposure/contrast shifts cannot release the gate.
-            let requiredDifference = sawPhysicalTurn ? 0.016 : 0.04
-            if !sawTurn || difference < requiredDifference { return .waitingForTurn }
+            let requiredDifference = sawPhysicalTurn || sustainedContentChange ? 0.016 : 0.04
+            if (!sawTurn && !sustainedContentChange) || difference < requiredDifference {
+                waitingReason = .unchangedPage
+                return .waitingForTurn
+            }
         }
 
-        guard autoEnabled else { return .waitingForTurn }
+        guard autoEnabled else { waitingReason = .disabled; return .waitingForTurn }
         // Keep observing the page turn during the interval; resume automatically at its end.
-        guard current.timestamp >= cooldownUntil else { return .coolingDown }
+        guard current.timestamp >= cooldownUntil else { waitingReason = .coolingDown; return .coolingDown }
         guard let stableSince,
               current.timestamp - stableSince >= (capturedFingerprint == nil
                 ? Self.firstPageSettleTime : Self.nextPageSettleTime),
               stableFrames >= 3 else {
+            waitingReason = movementReason ?? .stabilizing
             return .holdStill
         }
 
@@ -128,6 +170,8 @@ struct AutoCaptureGate {
         captureInProgress = true
         sawTurn = false
         sawPhysicalTurn = false
+        contentChangeSince = nil
+        waitingReason = .capturing
         return .captureNow
     }
 
@@ -137,6 +181,7 @@ struct AutoCaptureGate {
         pendingFingerprint = previous?.fingerprint
         sawTurn = false
         sawPhysicalTurn = false
+        contentChangeSince = nil
         return true
     }
 
@@ -151,6 +196,7 @@ struct AutoCaptureGate {
         }
         pendingFingerprint = nil
         captureInProgress = false
+        contentChangeSince = nil
         stableSince = previous?.timestamp
         stableFrames = previous == nil ? 0 : 1
     }
@@ -159,7 +205,73 @@ struct AutoCaptureGate {
         zip(lhs, rhs).map { a, b in hypot(a.x - b.x, a.y - b.y) }.max() ?? 1
     }
 
-    private func pageArea(_ corners: [CGPoint]) -> CGFloat {
+    /// Large automatic contrast changes can exceed the movement threshold as well.
+    /// Reject an almost exact global gain/offset match before considering any turn path.
+    private func isGlobalToneChange(_ lhs: [UInt8], _ rhs: [UInt8]) -> Bool {
+        guard lhs.count == rhs.count, !lhs.isEmpty else { return false }
+        let count = Double(lhs.count)
+        let leftMean = lhs.reduce(0.0) { $0 + Double($1) } / count
+        let rightMean = rhs.reduce(0.0) { $0 + Double($1) } / count
+        var variance = 0.0, covariance = 0.0
+        for index in lhs.indices {
+            let left = Double(lhs[index]) - leftMean
+            variance += left * left
+            covariance += left * (Double(rhs[index]) - rightMean)
+        }
+        guard variance > count * 16 else { return false }
+        let gain = covariance / variance
+        guard (0.25...4).contains(gain) else { return false }
+        let error = lhs.indices.reduce(0.0) { value, index in
+            value + abs((Double(rhs[index]) - rightMean) - gain * (Double(lhs[index]) - leftMean))
+        } / count
+        return error < 1.5
+    }
+
+    /// Compare neighboring cells after compensating for a global contrast change.
+    /// A localized shadow or illumination step changes too few edges to qualify.
+    private func hasStructuralChange(_ lhs: [UInt8], _ rhs: [UInt8]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        let columns: Int
+        switch lhs.count {
+        case 768: columns = 24
+        case 256: columns = 16
+        default: return false
+        }
+        let count = Double(lhs.count)
+        let leftMean = lhs.reduce(0.0) { $0 + Double($1) } / count
+        let rightMean = rhs.reduce(0.0) { $0 + Double($1) } / count
+        var leftVariance = 0.0, rightVariance = 0.0, covariance = 0.0
+        for index in lhs.indices {
+            let left = Double(lhs[index]) - leftMean
+            let right = Double(rhs[index]) - rightMean
+            leftVariance += left * left
+            rightVariance += right * right
+            covariance += left * right
+        }
+        guard leftVariance > count * 16, rightVariance > count * 16,
+              covariance / sqrt(leftVariance * rightVariance) < 0.92 else { return false }
+        let gain = min(2.0, max(0.2, covariance / leftVariance))
+        var changedEdges = 0, totalEdges = 0
+        func differs(_ first: Int, _ second: Int) -> Bool {
+            let oldEdge = Double(lhs[second]) - Double(lhs[first])
+            let newEdge = Double(rhs[second]) - Double(rhs[first])
+            return abs(newEdge - gain * oldEdge) > 8
+        }
+        for index in lhs.indices {
+            if index % columns + 1 < columns {
+                totalEdges += 1
+                if differs(index, index + 1) { changedEdges += 1 }
+            }
+            if index + columns < lhs.count {
+                totalEdges += 1
+                if differs(index, index + columns) { changedEdges += 1 }
+            }
+        }
+        return Double(changedEdges) >= Double(totalEdges) * 0.24
+    }
+
+    static func pageArea(_ corners: [CGPoint]) -> CGFloat {
+        guard corners.count == 4 else { return 0 }
         let doubled = zip(corners, Array(corners.dropFirst()) + [corners[0]])
             .reduce(CGFloat.zero) { $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y }
         return abs(doubled) / 2

@@ -11,6 +11,25 @@ struct PageTextLayout: Sendable {
 }
 
 enum LayoutTextExporter {
+    enum TextRole: Equatable { case body, heading, title, note }
+
+    /// A single page establishes a small set of sizes before any line is drawn.
+    /// Fonts retain their native proportions; only the text position is transformed.
+    struct TypesetLine {
+        let text: String
+        let font: UIFont
+        let tracking: CGFloat
+        let baseline: CGPoint
+        let availableBounds: CGRect
+        let role: TextRole
+
+        var attributedText: NSAttributedString {
+            NSAttributedString(string: text, attributes: [
+                .font: font, .foregroundColor: UIColor.black, .kern: tracking
+            ])
+        }
+    }
+
     static func snapshot(_ document: ScanDocument, pagesURL: URL) -> [PageTextLayout] {
         let repeated = MarginalTextDetector.repeatedTexts(in: document.pages.compactMap(\.analysis))
         return document.pages.map { page in
@@ -62,20 +81,10 @@ enum LayoutTextExporter {
                             failed = true
                         }
                     } else {
-                        let content = fitted(page.sourceSize, into: bounds)
-                        // Drawing order also determines the PDF's selectable-text order.
-                        for line in orderedRows(page.lines).flatMap({ $0 }) {
-                            // Deskewing may move an edge line slightly outside 0...1.
-                            // Shift it minimally back onto the page instead of clipping text.
-                            let width = min(1, line.box.width)
-                            let height = min(1, line.box.height)
-                            let x = min(max(0, line.box.minX), 1 - width)
-                            let y = min(max(0, line.box.minY), 1 - height)
-                            let box = CGRect(x: content.minX + x * content.width,
-                                             y: content.minY + y * content.height,
-                                             width: width * content.width,
-                                             height: height * content.height)
-                            drawLine(line.text, in: box, context: cg)
+                        for line in typographyPlan(for: page, in: bounds) {
+                            cg.textMatrix = .identity
+                            cg.textPosition = line.baseline
+                            CTLineDraw(CTLineCreateWithAttributedString(line.attributedText as CFAttributedString), cg)
                         }
                     }
                     cg.restoreGState()
@@ -88,24 +97,144 @@ enum LayoutTextExporter {
         }
     }
 
-    private static func drawLine(_ text: String, in box: CGRect, context: CGContext) {
-        guard !text.isEmpty, box.width > 0, box.height > 0,
-              box.minX.isFinite, box.minY.isFinite, box.width.isFinite, box.height.isFinite else { return }
-        let attributed = NSAttributedString(string: text, attributes: [
-            .font: UIFont.systemFont(ofSize: 12), .foregroundColor: UIColor.black
-        ])
-        let line = CTLineCreateWithAttributedString(attributed as CFAttributedString)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
-        guard width > 0, ascent + descent > 0 else { return }
-        let verticalScale = box.height / (ascent + descent)
-        context.saveGState()
-        context.translateBy(x: box.minX, y: box.minY + descent * verticalScale)
-        context.scaleBy(x: box.width / width, y: verticalScale)
-        context.textPosition = .zero
-        CTLineDraw(line, context)
-        context.restoreGState()
+    static func typographyPlan(for page: PageTextLayout, in bounds: CGRect) -> [TypesetLine] {
+        let rows = orderedRows(page.lines)
+        let lines = rows.flatMap { $0 }
+        guard !lines.isEmpty else { return [] }
+        let content = fitted(page.sourceSize, into: bounds)
+        let bodyHeight = dominantHeight(lines)
+        let bodyLines = lines.filter { $0.box.height >= bodyHeight * 0.76 && $0.box.height <= bodyHeight * 1.27 }
+        let referenceFont = UIFont.systemFont(ofSize: 12, weight: .regular)
+        let heightSizes = bodyLines.map { line -> CGFloat in
+            let ink = lineBounds(line.text, font: referenceFont)
+            return line.box.height * content.height * 12 / max(1, ink.height)
+        }
+        let widthSizes = bodyLines.map { line -> CGFloat in
+            let width = lineWidth(line.text, font: referenceFont)
+            return line.box.width * content.width * 12 / max(1, width)
+        }.sorted()
+        var bodySize = min(48, max(2, median(heightSizes)))
+        // The lower quartile prevents a few noisy height boxes from making most
+        // lines too wide. Short lines remain short, rather than being justified.
+        if !widthSizes.isEmpty { bodySize = min(bodySize, widthSizes[widthSizes.count / 4] * 1.04) }
+        let centers = rows.map { median($0.map(\.box.midY)) }
+        let pitches = zip(centers, centers.dropFirst()).map { $0.0 - $0.1 }
+            .filter { $0 > bodyHeight * 1.05 && $0 < bodyHeight * 2.8 }
+        if !pitches.isEmpty {
+            bodySize = min(bodySize, median(pitches) * content.height * 0.92 / referenceFont.lineHeight * 12)
+        }
+        bodySize = max(0.5, bodySize)
+
+        let largeLines = lines.filter { $0.box.height >= bodyHeight * 1.34 }
+        let permitHeadings = largeLines.count <= max(3, lines.count / 4)
+        func role(of line: OCRTextLine) -> TextRole {
+            let ratio = line.box.height / bodyHeight
+            if permitHeadings && ratio >= 1.72 { return .title }
+            if permitHeadings && ratio >= 1.34 { return .heading }
+            if ratio < 0.73 { return .note }
+            return .body
+        }
+        func size(for role: TextRole) -> CGFloat {
+            switch role {
+            case .body: bodySize
+            case .heading: bodySize * 1.30
+            case .title: bodySize * 1.65
+            case .note: bodySize * 0.82
+            }
+        }
+
+        var output = [TypesetLine]()
+        for row in rows {
+            let rowCenter = median(row.map(\.box.midY))
+            for source in row {
+                let textRole = role(of: source)
+                let sourceBox = normalizedBox(source.box)
+                var box = CGRect(x: content.minX + sourceBox.minX * content.width,
+                                 y: content.minY + sourceBox.minY * content.height,
+                                 width: sourceBox.width * content.width,
+                                 height: sourceBox.height * content.height)
+                if textRole == .body {
+                    // Share the column's right edge, so a slightly tighter OCR box
+                    // does not create a different font size in every body line.
+                    let peers = bodyLines.filter { abs($0.box.minX - source.box.minX) <= 0.045 }
+                        .map(\.box.maxX).sorted()
+                    if !peers.isEmpty {
+                        let right = min(1, max(sourceBox.maxX, peers[min(peers.count - 1, peers.count * 3 / 4)]))
+                        box.size.width = max(box.width, content.minX + right * content.width - box.minX)
+                    }
+                }
+                // A neighbour on this row is a hard boundary, including headings
+                // and table cells. Never let a longer correction cover that column.
+                if let next = row.filter({ $0.box.minX > source.box.minX + 0.005 })
+                    .map(\.box.minX).min() {
+                    let right = content.minX + next * content.width - max(1, bodySize * 0.18)
+                    box.size.width = max(0.5, min(box.width, right - box.minX))
+                }
+                var font = UIFont.systemFont(ofSize: size(for: textRole), weight: .regular)
+                var tracking: CGFloat = 0
+                let naturalWidth = lineWidth(source.text, font: font)
+                if naturalWidth > box.width {
+                    let intervals = max(1, source.text.count - 1)
+                    // At most 2.5% of an em; glyph shapes themselves never change.
+                    tracking = max(-font.pointSize * 0.025,
+                                   (box.width - naturalWidth) / CGFloat(intervals))
+                    let tightened = lineWidth(source.text, font: font, tracking: tracking)
+                    if tightened > box.width {
+                        let factor = box.width / tightened
+                        font = UIFont.systemFont(ofSize: font.pointSize * factor, weight: .regular)
+                        tracking *= factor
+                    }
+                }
+                let width = lineWidth(source.text, font: font, tracking: tracking)
+                // A centered source heading stays centered after removing width
+                // stretching. Other text preserves its left edge and indentation.
+                let centered = (textRole == .heading || textRole == .title) && abs(sourceBox.midX - 0.5) < 0.035
+                let x = centered ? box.midX - width / 2 : box.minX
+                var baseline = content.minY + min(1, max(0, rowCenter)) * content.height
+                    - (font.ascender + font.descender) / 2
+                // Keep the full font metrics on the sheet at its top/bottom edges.
+                baseline = min(content.maxY - font.ascender, max(content.minY - font.descender, baseline))
+                output.append(TypesetLine(text: source.text, font: font, tracking: tracking,
+                                          baseline: CGPoint(x: x, y: baseline), availableBounds: box,
+                                          role: textRole))
+            }
+        }
+        return output
+    }
+
+    private static func dominantHeight(_ lines: [OCRTextLine]) -> CGFloat {
+        // A dense cluster of similarly sized lines wins over isolated large titles.
+        // Cap text-length weight so a single long heading cannot define body type.
+        let best = lines.max { first, second in
+            func score(_ candidate: OCRTextLine) -> Int {
+                lines.filter { $0.box.height >= candidate.box.height * 0.82 &&
+                    $0.box.height <= candidate.box.height * 1.22 }
+                    .reduce(0) { $0 + min(30, max(4, $1.text.count)) }
+            }
+            let a = score(first), b = score(second)
+            return a == b ? first.box.height > second.box.height : a < b
+        }!
+        return max(0.0001, median(lines.filter { $0.box.height >= best.box.height * 0.82 &&
+            $0.box.height <= best.box.height * 1.22 }.map(\.box.height)))
+    }
+
+    private static func normalizedBox(_ box: CGRect) -> CGRect {
+        let width = min(1, box.width), height = min(1, box.height)
+        return CGRect(x: min(max(0, box.minX), 1 - width),
+                      y: min(max(0, box.minY), 1 - height), width: width, height: height)
+    }
+
+    private static func lineWidth(_ text: String, font: UIFont, tracking: CGFloat = 0) -> CGFloat {
+        let attributed = NSAttributedString(string: text, attributes: [.font: font, .kern: tracking])
+        return CGFloat(CTLineGetTypographicBounds(
+            CTLineCreateWithAttributedString(attributed as CFAttributedString), nil, nil, nil
+        ))
+    }
+
+    private static func lineBounds(_ text: String, font: UIFont) -> CGRect {
+        let attributed = NSAttributedString(string: text, attributes: [.font: font])
+        return CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(attributed as CFAttributedString),
+                                         .useGlyphPathBounds)
     }
 
     /// Manual edits have no reliable source geometry. Keep their explicit line breaks,
@@ -117,7 +246,7 @@ enum LayoutTextExporter {
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byWordWrapping
             let attributed = NSAttributedString(string: text, attributes: [
-                .font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular),
+                .font: UIFont.systemFont(ofSize: fontSize, weight: .regular),
                 .foregroundColor: UIColor.black, .paragraphStyle: paragraph
             ])
             let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)

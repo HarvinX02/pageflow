@@ -1,8 +1,111 @@
+import CoreText
 import PDFKit
+import UIKit
 import XCTest
 @testable import PageFlow
 
 final class LayoutTextExporterTests: XCTestCase {
+    func testBodyTypeIsStableDespiteOCRHeightNoiseAndTitleHasLimitedHierarchy() throws {
+        let heights: [CGFloat] = [0.020, 0.023, 0.021, 0.019, 0.022, 0.021]
+        var lines = heights.enumerated().map { index, height in
+            line("Stable body text with readable spacing.", x: 0.1,
+                 y: 0.75 - CGFloat(index) * 0.055, width: 0.8, height: height)
+        }
+        lines.append(line("A centered title", x: 0.2, y: 0.86, width: 0.6, height: 0.040))
+        let page = PageTextLayout(sourceSize: pageSize, lines: lines, editedOrLegacyText: nil)
+        let plan = LayoutTextExporter.typographyPlan(for: page, in: CGRect(origin: .zero, size: pageSize))
+        let body = plan.filter { $0.role == .body }
+        XCTAssertEqual(body.count, 6)
+        let sizes = body.map(\.font.pointSize)
+        XCTAssertEqual(try XCTUnwrap(sizes.max()) - XCTUnwrap(sizes.min()), 0, accuracy: 0.01)
+        let title = try XCTUnwrap(plan.first(where: { $0.text == "A centered title" }))
+        XCTAssertGreaterThan(title.font.pointSize, (sizes.first ?? 0) * 1.2)
+        XCTAssertLessThanOrEqual(title.font.pointSize, (sizes.first ?? 0) * 1.7)
+        XCTAssertEqual(Set(plan.map(\.font.familyName)).count, 1)
+    }
+
+    func testPDFGlyphsKeepNaturalAspectInsteadOfStretchingAcrossTheOCRBox() throws {
+        let layout = PageTextLayout(sourceSize: pageSize, lines: [
+            line("MMMM", x: 0.1, y: 0.7, width: 0.75, height: 0.025)
+        ], editedOrLegacyText: nil)
+        let planned = try XCTUnwrap(LayoutTextExporter.typographyPlan(
+            for: layout, in: CGRect(origin: .zero, size: pageSize)
+        ).first)
+        let destination = temporaryPDF()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        try LayoutTextExporter.renderPDF([layout], paper: .a4, to: destination)
+        let pdf = try XCTUnwrap(PDFDocument(url: destination))
+        let page = try XCTUnwrap(pdf.page(at: 0))
+        let selection = try XCTUnwrap(pdf.findString("MMMM", withOptions: []).first)
+        let selected = selection.bounds(for: page)
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        let natural = CTLineCreateWithAttributedString(planned.attributedText as CFAttributedString)
+        let width = CGFloat(CTLineGetTypographicBounds(natural, &ascent, &descent, nil))
+        XCTAssertEqual(selected.width, width, accuracy: 1.5)
+        XCTAssertEqual(selected.width / selected.height, width / (ascent + descent), accuracy: 0.25)
+        XCTAssertLessThan(selected.width, 0.4 * pageSize.width)
+    }
+
+    func testLongColumnCorrectionFitsWithoutCoveringTheNextColumn() throws {
+        let layout = PageTextLayout(sourceSize: pageSize, lines: [
+            line("A much longer corrected line still keeps its complete contents", x: 0.10, y: 0.75, width: 0.36),
+            line("RIGHT COLUMN", x: 0.55, y: 0.75, width: 0.34),
+            line("Normal left line", x: 0.10, y: 0.68, width: 0.36),
+            line("Normal right line", x: 0.55, y: 0.68, width: 0.34)
+        ], editedOrLegacyText: nil)
+        let destination = temporaryPDF()
+        defer { try? FileManager.default.removeItem(at: destination) }
+        try LayoutTextExporter.renderPDF([layout], paper: .a4, to: destination)
+        let pdf = try XCTUnwrap(PDFDocument(url: destination))
+        let page = try XCTUnwrap(pdf.page(at: 0))
+        let left = try XCTUnwrap(pdf.findString("A much longer corrected line still keeps its complete contents", withOptions: []).first)
+        let right = try XCTUnwrap(pdf.findString("RIGHT COLUMN", withOptions: []).first)
+        XCTAssertLessThan(left.bounds(for: page).maxX, right.bounds(for: page).minX)
+        XCTAssertEqual(pdf.pageCount, 1)
+    }
+
+    func testRepresentativeBilingualPageProducesReviewArtifacts() throws {
+        var lines = [
+            line("阅读原页 · Reading in place", x: 0.1, y: 0.88, width: 0.8, height: 0.037),
+            line("CHAPTER 03  /  排版与阅读", x: 0.12, y: 0.81, width: 0.68, height: 0.024)
+        ]
+        let paragraph = [
+            "清晰的扫描结果，应当保留原稿的行序、缩进与段落间距。",
+            "同一段正文使用统一字号，让眼睛沿着平稳的基线阅读。",
+            "字形保持自然比例，不把短句强行拉满整个识别框。",
+            "A clear page keeps the rhythm and structure of the original.",
+            "Consistent type makes Chinese and English comfortable to read."
+        ]
+        for (index, text) in paragraph.enumerated() {
+            let indent: CGFloat = index == 0 ? 0.03 : 0
+            lines.append(line(text, x: 0.12 + indent, y: 0.735 - CGFloat(index) * 0.038,
+                              width: 0.76 - indent, height: 0.0155 + CGFloat(index % 3) * 0.0007))
+        }
+        lines.append(line("分栏也要保持清楚", x: 0.12, y: 0.48, width: 0.55, height: 0.024))
+        let leftColumn = ["先看左栏的正文。", "行距由原页位置确定。", "短行仍然保持短行。", "Clear lines, calm spacing."]
+        let rightColumn = ["再看右栏的内容。", "文字不会跨入相邻栏。", "字体保持自然宽高比。", "Natural glyph proportions."]
+        for index in 0..<leftColumn.count {
+            lines.append(line(leftColumn[index], x: 0.12, y: 0.415 - CGFloat(index) * 0.043, width: 0.34, height: 0.016))
+            lines.append(line(rightColumn[index], x: 0.55, y: 0.415 - CGFloat(index) * 0.043, width: 0.33, height: 0.016))
+        }
+        lines.append(line("可选择纯文字 / Selectable text", x: 0.12, y: 0.14, width: 0.6, height: 0.011))
+        let page = PageTextLayout(sourceSize: pageSize, lines: lines, editedOrLegacyText: nil)
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("PageFlow-Typography-Review.pdf")
+        try LayoutTextExporter.renderPDF([page], paper: .a4, to: destination)
+        let pdf = try XCTUnwrap(PDFDocument(url: destination))
+        XCTAssertEqual(pdf.pageCount, 1)
+        XCTAssertTrue(pdf.string?.contains("Natural glyph proportions.") == true)
+        let attachment = XCTAttachment(data: try Data(contentsOf: destination), uniformTypeIdentifier: "com.adobe.pdf")
+        attachment.name = "PageFlow-Typography-Review.pdf"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let preview = try XCTUnwrap(pdf.page(at: 0)).thumbnail(of: CGSize(width: 1190, height: 1684), for: .mediaBox)
+        let imageAttachment = XCTAttachment(image: preview)
+        imageAttachment.name = "PageFlow-Typography-Review.png"
+        imageAttachment.lifetime = .keepAlways
+        add(imageAttachment)
+    }
+
     func testLineCorrectionPreservesCoordinatesInsteadOfFreeFormFallback() {
         let corrected = OCRPageAnalysis(lines: [line("Corrected amount", x: 0.25, y: 0.7, width: 0.5)],
                                         text: "Corrected amount", rawText: "Corrected amount")

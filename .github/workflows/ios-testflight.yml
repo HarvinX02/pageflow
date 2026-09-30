@@ -52,6 +52,26 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Export PDF layout review samples
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [[ -d "$RUNNER_TEMP/PageFlow-tests.xcresult" ]]; then
+            xcrun xcresulttool export attachments \
+              --path "$RUNNER_TEMP/PageFlow-tests.xcresult" \
+              --output-path "$RUNNER_TEMP/PageFlow-layout-review"
+          fi
+
+      - name: Upload PDF layout review samples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PageFlow-layout-review
+          path: ${{ runner.temp }}/PageFlow-layout-review
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Validate signing configuration
         shell: bash
         run: |

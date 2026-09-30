@@ -186,6 +186,168 @@ final class AutoCaptureGateTests: XCTestCase {
             XCTAssertEqual(gate.observe(frame(time, fingerprint: brighter), autoEnabled: true), .waitingForTurn)
         }
     }
+
+    func testStableImageDoesNotWaitForeverForAutofocusFlagToClear() {
+        var gate = AutoCaptureGate()
+        let image = fingerprint(divisor: 7)
+        func focusingFrame(_ time: TimeInterval) -> AutoCaptureGate.Observation {
+            .init(timestamp: time, corners: page, fingerprint: image, cameraIsFocusing: true)
+        }
+        _ = gate.observe(focusingFrame(0), autoEnabled: true)
+        _ = gate.observe(focusingFrame(0.1), autoEnabled: true)
+        XCTAssertEqual(gate.observe(focusingFrame(0.3), autoEnabled: true), .captureNow)
+    }
+
+    func testSmallSkewedPageExplainsWhyVisibleRectangleCannotCapture() {
+        var gate = AutoCaptureGate()
+        let skewed = [CGPoint(x: 0.3, y: 0.7), CGPoint(x: 0.7, y: 0.7),
+                      CGPoint(x: 0.52, y: 0.3), CGPoint(x: 0.48, y: 0.3)]
+        XCTAssertEqual(gate.observe(frame(1, fingerprint: fingerprint(divisor: 7), corners: skewed),
+                                    autoEnabled: true), .searching)
+        XCTAssertEqual(gate.waitingReason, .pageTooSmall)
+        XCTAssertEqual(gate.observe(nil, autoEnabled: true), .searching)
+        XCTAssertEqual(gate.waitingReason, .noPage)
+    }
+
+    func testPrintedTextWithSmallCornerJitterReachesStableCapture() {
+        var gate = AutoCaptureGate()
+        for (index, shift) in [0.0, 0.002, -0.0015, 0.001].enumerated() {
+            let corners = page.map { CGPoint(x: $0.x + CGFloat(shift), y: $0.y) }
+            let fingerprint = ScannerPageFingerprint.sample(corners: corners) { point in
+                let x = Int(point.x * 768), y = Int(point.y * 1024)
+                var total = 0
+                for dy in -1...1 {
+                    for dx in -1...1 {
+                        total += (x + dx) % 17 < 5 && (y + dy) % 23 < 12 ? 35 : 235
+                    }
+                }
+                return UInt8(total / 9)
+            }
+            let outcome = gate.observe(frame(Double(index) * 0.1, fingerprint: fingerprint, corners: corners),
+                                       autoEnabled: true)
+            XCTAssertEqual(outcome, index == 3 ? .captureNow : .holdStill)
+        }
+    }
+
+    func testDifferentPrintedPageCapturesWhenTheEntireTurnFallsBetweenFrames() throws {
+        var gate = AutoCaptureGate()
+        let first = try sampledTextPage(variant: 0)
+        let second = try sampledTextPage(variant: 1, shift: 0.001)
+        let difference = ScannerPageFingerprint.distance(first, second)
+        XCTAssertGreaterThan(difference, 0.018)
+        XCTAssertLessThan(difference, 0.075, "Fixture must not rely on a large motion event")
+        _ = gate.observe(frame(0, fingerprint: first), autoEnabled: true)
+        _ = gate.observe(frame(0.1, fingerprint: first), autoEnabled: true)
+        XCTAssertEqual(gate.observe(frame(0.3, fingerprint: first), autoEnabled: true), .captureNow)
+        gate.finishCapture(success: true, at: 0.3)
+        let shifted = page.map { CGPoint(x: $0.x + 0.001, y: $0.y) }
+        for time in [1.4, 1.55, 1.7, 1.85] {
+            XCTAssertEqual(gate.observe(frame(time, fingerprint: second, corners: shifted),
+                                        autoEnabled: true), .waitingForTurn)
+        }
+        XCTAssertEqual(gate.observe(frame(2.05, fingerprint: second, corners: shifted),
+                                    autoEnabled: true), .captureNow)
+    }
+
+    func testPrintedPageJitterAndContrastChangesCannotUnlockByWaiting() throws {
+        let first = try sampledTextPage(variant: 0)
+        let candidates = [
+            try sampledTextPage(variant: 0, shift: 0.002),
+            try sampledTextPage(variant: 0, gain: 0.7, offset: 25),
+            try sampledTextPage(variant: 0, illuminationStep: 18)
+        ]
+        for candidate in candidates {
+            var gate = AutoCaptureGate()
+            _ = gate.observe(frame(0, fingerprint: first), autoEnabled: true)
+            _ = gate.observe(frame(0.1, fingerprint: first), autoEnabled: true)
+            XCTAssertEqual(gate.observe(frame(0.3, fingerprint: first), autoEnabled: true), .captureNow)
+            gate.finishCapture(success: true, at: 0.3)
+            for time in stride(from: 1.4, through: 4.0, by: 0.15) {
+                XCTAssertEqual(gate.observe(frame(time, fingerprint: candidate), autoEnabled: true),
+                               .waitingForTurn)
+            }
+        }
+    }
+
+    func testPrintedPageContinuesAfterObservedTurnAtEndOfCooldown() throws {
+        var gate = AutoCaptureGate()
+        let first = try sampledTextPage(variant: 0)
+        let second = try sampledTextPage(variant: 1)
+        _ = gate.observe(frame(0, fingerprint: first), autoEnabled: true)
+        _ = gate.observe(frame(0.1, fingerprint: first), autoEnabled: true)
+        XCTAssertEqual(gate.observe(frame(0.3, fingerprint: first), autoEnabled: true), .captureNow)
+        gate.finishCapture(success: true, at: 0.3)
+        _ = gate.observe(nil, autoEnabled: true)
+        _ = gate.observe(nil, autoEnabled: true)
+        for time in [0.8, 1.0, 1.29] {
+            XCTAssertEqual(gate.observe(frame(time, fingerprint: second), autoEnabled: true), .coolingDown)
+        }
+        XCTAssertEqual(gate.observe(frame(1.31, fingerprint: second), autoEnabled: true), .captureNow)
+    }
+
+    func testLargeGlobalContrastChangeDoesNotMasqueradeAsPhysicalPageTurn() {
+        var gate = AutoCaptureGate()
+        let first: [UInt8] = (0..<768).map { $0 % 2 == 0 ? 40 : 220 }
+        let lowerContrast: [UInt8] = (0..<768).map { $0 % 2 == 0 ? 85 : 175 }
+        _ = gate.observe(frame(0, fingerprint: first), autoEnabled: true)
+        _ = gate.observe(frame(0.1, fingerprint: first), autoEnabled: true)
+        XCTAssertEqual(gate.observe(frame(0.3, fingerprint: first), autoEnabled: true), .captureNow)
+        gate.finishCapture(success: true, at: 0.3)
+        for time in [1.4, 1.6, 1.8, 2.0, 2.3, 3.0] {
+            XCTAssertEqual(gate.observe(frame(time, fingerprint: lowerContrast), autoEnabled: true),
+                           .waitingForTurn)
+        }
+    }
+
+    /// Draw actual glyphs into a camera-sized grayscale image, then use the production
+    /// area sampler. The two pages share typography and margins but contain different text.
+    private func sampledTextPage(variant: Int, shift: CGFloat = 0, gain: Double = 1,
+                                 offset: Double = 0, illuminationStep: Double = 0) throws -> [UInt8] {
+        let width = 768, height = 1024
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: CGSize(width: CGFloat(width), height: CGFloat(height)), format: format).image { context in
+            UIColor(white: 235.0 / 255, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            let text = [
+                "Reading a book reveals new ideas and different views.",
+                "A turning page brings another chapter into clear focus.",
+                "The camera records words while the reader turns pages.",
+                "The next section explores patterns, shapes and details."
+            ]
+            for row in 0..<32 {
+                let indented = row % 7 == variant % 7
+                let sentence = text[(row + variant) % text.count]
+                let line = indented ? String(sentence.prefix(24)) : sentence
+                (line as NSString).draw(at: CGPoint(x: indented ? 119 : 95, y: CGFloat(100 + row * 25)),
+                                       withAttributes: [.font: UIFont.systemFont(ofSize: 22),
+                                                        .foregroundColor: UIColor(white: 55.0 / 255, alpha: 1)])
+            }
+        }
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let cgImage = try XCTUnwrap(image.cgImage)
+        try pixels.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: width, height: height,
+                                                  bitsPerComponent: 8, bytesPerRow: width,
+                                                  space: CGColorSpaceCreateDeviceGray(),
+                                                  bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        }
+        let corners = page.map { CGPoint(x: $0.x + shift, y: $0.y) }
+        return ScannerPageFingerprint.sample(corners: corners) { point in
+            let x = Int(point.x * CGFloat(width)), y = Int(point.y * CGFloat(height))
+            var total = 0
+            for dy in -1...1 {
+                for dx in -1...1 {
+                    let value = Double(pixels[(y + dy) * width + x + dx]) * gain + offset
+                        + (y < height / 2 ? illuminationStep : 0)
+                    total += Int(min(255, max(0, value)))
+                }
+            }
+            return UInt8(total / 9)
+        }
+    }
 }
 
 final class OCRParagraphFormatterTests: XCTestCase {

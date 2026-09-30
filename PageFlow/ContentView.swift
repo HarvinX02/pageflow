@@ -54,6 +54,7 @@ struct ContentView: View {
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var scanner = CameraScanner()
+    @AppStorage("pageflow.scanner.bottomControlsCollapsed") private var bottomControlsCollapsed = false
     @State private var scanMode: ScanMode = .spread
     @State private var showingLibrary = false
     @State private var showingPages = false
@@ -85,6 +86,10 @@ struct ContentView: View {
         case .landscapeLeft, .landscapeRight: return true
         case .portrait, .portraitUpsideDown: return false
         }
+    }
+
+    private var showsBottomControls: Bool {
+        !usesLandscapeScannerLayout && !bottomControlsCollapsed
     }
 
     private var statusText: String {
@@ -158,7 +163,7 @@ struct ContentView: View {
                         .background(.black.opacity(0.72))
                 }
                 Spacer(minLength: 16)
-                if !usesLandscapeScannerLayout {
+                if showsBottomControls {
                     statusBar
                     controls
                 }
@@ -279,11 +284,11 @@ struct ContentView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 5) {
             Button { showingLibrary = true } label: {
                 Image(systemName: "folder")
                     .font(.system(size: 19, weight: .medium))
-                    .frame(width: 42, height: 42)
+                    .frame(width: 40, height: 42)
             }
             .accessibilityLabel("扫描任务")
             .disabled(navigationLocked || library.replacementTargetPageID != nil)
@@ -291,81 +296,98 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("卷页扫描")
                     .font(.system(size: 17, weight: .semibold))
-                Text(library.activeDocument?.title ?? "新扫描")
+                    .lineLimit(1)
+                Text(showsBottomControls ? (library.activeDocument?.title ?? "新扫描") : statusText)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(.white.opacity(0.78))
                     .lineLimit(1)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(-1)
 
-            Spacer(minLength: 4)
-
-            if usesLandscapeScannerLayout {
-                landscapeHeaderControls
-            }
-
-            Button { showingPages = true } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "square.stack")
-                    Text("\(library.activePages.count)")
-                        .monospacedDigit()
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .frame(minWidth: 52, minHeight: 42)
-            }
-            .accessibilityLabel("查看已扫描的 \(library.activePages.count) 页")
-            .disabled(navigationLocked || library.replacementTargetPageID != nil)
+            if !showsBottomControls { compactCaptureButton }
+            scannerActionsMenu
+            pagesHeaderButton
+            if !usesLandscapeScannerLayout { collapseControlsButton }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 15)
+        .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(.black.opacity(0.52))
     }
 
-    private var landscapeHeaderControls: some View {
-        HStack(spacing: 7) {
-            Picker("扫描方式", selection: $scanMode) {
-                ForEach(ScanMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 132)
-            .accessibilityLabel("扫描方式")
-            .disabled(navigationLocked || scanner.autoEnabled || library.replacementTargetPageID != nil)
-
-            Button { scanner.autoEnabled.toggle() } label: {
-                Image(systemName: scanner.autoEnabled ? "pause.fill" : "play.fill")
-                    .font(.system(size: 16, weight: .bold))
-                    .frame(width: 42, height: 42)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(scanner.autoEnabled ? Color(red: 0.70, green: 0.38, blue: 0.24) :
-                Color(red: 0.24, green: 0.55, blue: 0.39))
-            .accessibilityLabel(scanner.autoEnabled ? "暂停扫描" : "开始扫描")
-            .disabled(navigationLocked || scanner.permissionDenied)
-
-            Menu {
-                Button("补扫", systemImage: "viewfinder") { scanner.captureManually() }
-                    .disabled(!scanner.isRunning || !scanner.autoEnabled ||
-                              scanner.storageBusy || navigationLocked)
-                Button(isPreparingPreview ? "取消导出预览" : "完成扫描", systemImage: "checkmark.circle") {
-                    if isPreparingPreview {
-                        cancelPreviewPreparation()
-                    } else {
-                        scanner.autoEnabled = false
-                        showingFinishOptions = true
-                    }
-                }
-                .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing || library.replacementTargetPageID != nil))
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 20, weight: .medium))
-                    .frame(width: 42, height: 42)
-            }
-            .accessibilityLabel("更多扫描操作")
+    private var compactCaptureButton: some View {
+        Button { scanner.autoEnabled.toggle() } label: {
+            Image(systemName: scanner.autoEnabled ? "pause.fill" : "play.fill")
+                .font(.system(size: 16, weight: .bold))
+                .frame(width: 38, height: 42)
         }
+        .buttonStyle(.plain)
+        .background(scanner.autoEnabled ? Color(red: 0.70, green: 0.38, blue: 0.24) :
+            Color(red: 0.24, green: 0.55, blue: 0.39), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityLabel(scanner.autoEnabled ? "暂停扫描" : "开始扫描")
+        .disabled(navigationLocked || scanner.permissionDenied)
     }
 
+    private var pagesHeaderButton: some View {
+        Button { showingPages = true } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "square.stack")
+                Text("\(library.activePages.count)").monospacedDigit()
+            }
+            .font(.system(size: 14, weight: .semibold))
+            .frame(minWidth: 46, minHeight: 42)
+        }
+        .accessibilityLabel("查看已扫描的 \(library.activePages.count) 页")
+        .disabled(navigationLocked || library.replacementTargetPageID != nil)
+    }
+
+    private var collapseControlsButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) { bottomControlsCollapsed.toggle() }
+        } label: {
+            Image(systemName: bottomControlsCollapsed ? "chevron.up" : "chevron.down")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 36, height: 42)
+        }
+        .accessibilityLabel(bottomControlsCollapsed ? "展开底部工具栏" : "收起底部工具栏")
+        .accessibilityHint("只改变工具栏显示，不影响连续扫描")
+    }
+
+    private var scannerActionsMenu: some View {
+        Menu {
+            scanDirectionMenu
+            Picker("单页或双页", selection: $scanMode) {
+                ForEach(ScanMode.allCases) { mode in Text(mode.title).tag(mode) }
+            }
+            .disabled(navigationLocked || scanner.autoEnabled || library.replacementTargetPageID != nil)
+            Divider()
+            Button("补扫", systemImage: "viewfinder") { scanner.captureManually() }
+                .disabled(!scanner.isRunning || !scanner.autoEnabled || scanner.storageBusy || navigationLocked)
+            Button(isPreparingPreview ? "取消导出预览" : "完成扫描", systemImage: "checkmark.circle") {
+                if isPreparingPreview { cancelPreviewPreparation() }
+                else { scanner.autoEnabled = false; showingFinishOptions = true }
+            }
+            .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing || library.replacementTargetPageID != nil))
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 20, weight: .medium))
+                .frame(width: 38, height: 42)
+        }
+        .accessibilityLabel("扫描方向与更多操作")
+    }
+
+    private var scanDirectionMenu: some View {
+        Menu {
+            Picker("扫描方向", selection: $scanner.orientationMode) {
+                ForEach(ScannerOrientationMode.allCases) { mode in Text(mode.title).tag(mode) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("扫描方向：\(scanner.orientationMode.title)", systemImage: "rotate.right")
+        }
+        .disabled(navigationLocked)
+    }
     private var statusBar: some View {
         HStack(spacing: 8) {
             Image(systemName: isPreparingPreview ? "doc.text" :

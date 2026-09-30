@@ -9,7 +9,9 @@ struct CameraPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> CameraPreviewView {
         let view = CameraPreviewView()
         view.previewLayer.session = session
-        view.previewLayer.videoGravity = .resizeAspectFill
+        // Show the complete video frame even when a landscape scan is inside a
+        // portrait-locked interface. Aspect-fill would cut off both book edges.
+        view.previewLayer.videoGravity = .resizeAspect
         return view
     }
 
@@ -50,31 +52,21 @@ final class CameraPreviewView: UIView {
     }
 
     func updateOutline(_ points: [CGPoint]?, orientation: ScannerFrameOrientation) {
-        configureOrientation()
         frameOrientation = orientation
         outline = points
+        configureOrientation()
         drawOutline()
     }
 
     private func configureOrientation() {
         guard let connection = previewLayer.connection,
-              connection.isVideoRotationAngleSupported(interfaceRotationAngle) else { return }
-        connection.videoRotationAngle = interfaceRotationAngle
-    }
-
-    private var interfaceRotationAngle: CGFloat {
-        guard let interfaceOrientation = window?.windowScene?.interfaceOrientation else { return 90 }
-        switch interfaceOrientation {
-        case .portrait: return 90
-        case .portraitUpsideDown: return 270
-        case .landscapeLeft: return 180
-        case .landscapeRight: return 0
-        default: return 90
-        }
+              connection.isVideoRotationAngleSupported(frameOrientation.photoRotationAngle) else { return }
+        connection.videoRotationAngle = frameOrientation.photoRotationAngle
     }
 
     private func drawOutline() {
-        guard let outline, outline.count == 4 else {
+        guard let outline, outline.count == 4,
+              outline.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else {
             outlineLayer.path = nil
             return
         }

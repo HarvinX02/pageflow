@@ -3,6 +3,26 @@ import UIKit
 @testable import PageFlow
 
 final class PageImageProcessorTests: XCTestCase {
+    func testGravityFindsLandscapeWithoutInterfaceOrientationAndRetainsItWhenFlat() {
+        var resolver = ScannerGravityOrientation()
+        XCTAssertNil(resolver.observe(x: -0.95, y: 0, z: -0.1, timestamp: 0))
+        XCTAssertNil(resolver.observe(x: -0.95, y: 0, z: -0.1, timestamp: 0.1))
+        XCTAssertEqual(resolver.observe(x: -0.95, y: 0, z: -0.1, timestamp: 0.3), .landscapeLeft)
+        XCTAssertNil(resolver.observe(x: 0.05, y: -0.1, z: -0.99, timestamp: 0.4))
+        XCTAssertEqual(resolver.orientation, .landscapeLeft)
+        XCTAssertNil(resolver.observe(x: 0.7, y: -0.7, z: 0, timestamp: 0.5))
+        XCTAssertEqual(resolver.orientation, .landscapeLeft)
+        XCTAssertNil(resolver.observe(x: 0.95, y: 0, z: -0.1, timestamp: 0.6))
+        XCTAssertEqual(resolver.observe(x: 0.95, y: 0, z: -0.1, timestamp: 0.9), .landscapeRight)
+    }
+
+    func testManualScanDirectionOverridesGravityAndAutomaticCanResume() {
+        XCTAssertEqual(ScannerOrientationMode.portrait.resolved(automatic: .landscapeLeft), .portrait)
+        XCTAssertEqual(ScannerOrientationMode.landscapeLeft.resolved(automatic: .portrait), .landscapeLeft)
+        XCTAssertEqual(ScannerOrientationMode.landscapeRight.resolved(automatic: .portrait), .landscapeRight)
+        XCTAssertEqual(ScannerOrientationMode.automatic.resolved(automatic: .landscapeRight), .landscapeRight)
+    }
+
     func testOddWidthSpreadKeepsEveryColumnInOrder() {
         let regions = PageImageProcessor.splitRegions(width: 101, height: 200, gutter: 49)
         XCTAssertEqual(regions.count, 2)
