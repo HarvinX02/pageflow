@@ -137,39 +137,85 @@ struct ContentView: View {
                 permissionView
             }
 
-            VStack(spacing: 0) {
-                header
-                if let number = replacementPageNumber {
-                    HStack(spacing: 12) {
-                        Text(replacementIsSaving ? "正在替换第 \(number) 页" : "重扫第 \(number) 页 · 仅替换这一页")
-                            .font(.caption.weight(.semibold))
-                        Spacer(minLength: 0)
-                        Button("取消重扫") { cancelReplacement() }
-                            .font(.caption.weight(.semibold))
-                            .disabled(navigationLocked)
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Color.orange.opacity(0.7))
-                }
-                if let recycleNotice {
-                    Text(recycleNotice)
-                        .font(.caption)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(.black.opacity(0.72))
-                }
-                Spacer(minLength: 16)
-                if showsBottomControls {
-                    statusBar
-                    controls
-                }
+            if usesLandscapeScannerLayout {
+                landscapeScannerOverlay
+            } else {
+                portraitScannerOverlay
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var portraitScannerOverlay: some View {
+        VStack(spacing: 0) {
+            header
+            scannerNotices
+            Spacer(minLength: 16)
+            if showsBottomControls {
+                statusBar
+                controls
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottomTrailing) {
+            if bottomControlsCollapsed {
+                collapseControlsButton
+                    .background(.black.opacity(0.32), in: Circle())
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 14)
+            }
+        }
+    }
+
+    private var landscapeScannerOverlay: some View {
+        ZStack {
+            scannerNotices
+                .padding(.leading, 70)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 10)
+
+            landscapeToolbar
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .padding(.leading, 10)
+
+            landscapeStatusPill
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 10)
+                .padding(.horizontal, 72)
+
+            landscapeCaptureButton
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                .padding(.trailing, 14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var scannerNotices: some View {
+        VStack(spacing: 0) {
+            if let number = replacementPageNumber {
+                HStack(spacing: 12) {
+                    Text(replacementIsSaving ? "正在替换第 \(number) 页" : "重扫第 \(number) 页 · 仅替换这一页")
+                        .font(.caption.weight(.semibold))
+                    Spacer(minLength: 0)
+                    Button("取消重扫") { cancelReplacement() }
+                        .font(.caption.weight(.semibold))
+                        .disabled(navigationLocked)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color.orange.opacity(0.7))
+            }
+            if let recycleNotice {
+                Text(recycleNotice)
+                    .font(.caption)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(.black.opacity(0.72))
+            }
+        }
     }
 
     private var lifecycleScanner: some View {
@@ -308,12 +354,12 @@ struct ContentView: View {
             if !showsBottomControls { compactCaptureButton }
             scannerActionsMenu
             pagesHeaderButton
-            if !usesLandscapeScannerLayout { collapseControlsButton }
+            if !usesLandscapeScannerLayout && !bottomControlsCollapsed { collapseControlsButton }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(.black.opacity(0.52))
+        .shadow(color: .black.opacity(0.82), radius: 4, y: 1)
     }
 
     private var compactCaptureButton: some View {
@@ -352,6 +398,102 @@ struct ContentView: View {
         }
         .accessibilityLabel(bottomControlsCollapsed ? "展开底部工具栏" : "收起底部工具栏")
         .accessibilityHint("只改变工具栏显示，不影响连续扫描")
+    }
+
+    private var landscapeControlRotation: Angle {
+        switch scanner.frameOrientation {
+        case .landscapeLeft: return .degrees(90)
+        case .landscapeRight: return .degrees(-90)
+        case .portrait, .portraitUpsideDown: return .zero
+        }
+    }
+
+    private var landscapeToolbar: some View {
+        VStack(spacing: 10) {
+            Button { showingLibrary = true } label: {
+                Image(systemName: "folder")
+                    .font(.system(size: 19, weight: .medium))
+                    .frame(width: 46, height: 46)
+                    .rotationEffect(landscapeControlRotation)
+            }
+            .accessibilityLabel("扫描任务")
+            .disabled(navigationLocked || library.replacementTargetPageID != nil)
+
+            landscapeActionsMenu
+            landscapePagesButton
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.82), radius: 4)
+    }
+
+    private var landscapeActionsMenu: some View {
+        Menu {
+            scanDirectionMenu
+            Picker("单页或双页", selection: $scanMode) {
+                ForEach(ScanMode.allCases) { mode in Text(mode.title).tag(mode) }
+            }
+            .disabled(navigationLocked || scanner.autoEnabled || library.replacementTargetPageID != nil)
+            Divider()
+            Button("补扫", systemImage: "viewfinder") { scanner.captureManually() }
+                .disabled(!scanner.isRunning || !scanner.autoEnabled || scanner.storageBusy || navigationLocked)
+            Button(isPreparingPreview ? "取消导出预览" : "完成扫描", systemImage: "checkmark.circle") {
+                if isPreparingPreview { cancelPreviewPreparation() }
+                else { scanner.autoEnabled = false; showingFinishOptions = true }
+            }
+            .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing || library.replacementTargetPageID != nil))
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 20, weight: .medium))
+                .frame(width: 46, height: 46)
+                .rotationEffect(landscapeControlRotation)
+        }
+        .accessibilityLabel("扫描方向与更多操作")
+    }
+
+    private var landscapePagesButton: some View {
+        Button { showingPages = true } label: {
+            Image(systemName: "square.stack")
+                .font(.system(size: 19, weight: .medium))
+                .frame(width: 46, height: 46)
+                .rotationEffect(landscapeControlRotation)
+        }
+        .accessibilityLabel("查看已扫描的 \(library.activePages.count) 页")
+        .disabled(navigationLocked || library.replacementTargetPageID != nil)
+    }
+
+    private var landscapeStatusPill: some View {
+        HStack(spacing: 7) {
+            Image(systemName: isPreparingPreview ? "doc.text" :
+                (scanner.autoEnabled ? "viewfinder" : "pause.circle"))
+                .rotationEffect(landscapeControlRotation)
+            Text(statusText)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+            if library.pendingCaptureCount > 0 || isPreparingPreview {
+                ProgressView()
+                    .tint(.white)
+                    .scaleEffect(0.72)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.black.opacity(0.34), in: Capsule())
+        .shadow(color: .black.opacity(0.82), radius: 4)
+    }
+
+    private var landscapeCaptureButton: some View {
+        Button { scanner.autoEnabled.toggle() } label: {
+            Image(systemName: scanner.autoEnabled ? "pause.fill" : "play.fill")
+                .font(.system(size: 19, weight: .bold))
+                .frame(width: 58, height: 58)
+                .rotationEffect(landscapeControlRotation)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(scanner.autoEnabled ? Color(red: 0.70, green: 0.38, blue: 0.24) :
+            Color(red: 0.24, green: 0.55, blue: 0.39))
+        .accessibilityLabel(scanner.autoEnabled ? "暂停扫描" : "开始扫描")
+        .disabled(navigationLocked || scanner.permissionDenied)
     }
 
     private var scannerActionsMenu: some View {

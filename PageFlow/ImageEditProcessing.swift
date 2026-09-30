@@ -73,8 +73,7 @@ enum ImageEditProcessing {
         case .grayscale: image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
         case .blackAndWhite:
             image = image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputContrastKey: 1.8])
-        case .enhanced:
-            image = image.applyingFilter("CIColorControls", parameters: [kCIInputContrastKey: 1.18, kCIInputBrightnessKey: 0.025])
+        case .enhanced: image = documentEnhanced(image)
         }
         let extent = image.extent
         guard extent.width.isFinite, extent.height.isFinite, extent.width > 1, extent.height > 1 else {
@@ -84,5 +83,21 @@ enum ImageEditProcessing {
         if scale < 1 { image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
         guard let bitmap = context.createCGImage(image, from: image.extent) else { throw ScanLibraryError.invalidImage }
         return UIImage(cgImage: bitmap)
+    }
+
+    private static func documentEnhanced(_ image: CIImage) -> CIImage {
+        let extent = image.extent
+        let fallback = image.applyingFilter("CIColorControls", parameters: [
+            kCIInputContrastKey: 1.18,
+            kCIInputBrightnessKey: 0.025
+        ]).cropped(to: extent)
+        guard let filter = CIFilter(name: "CIDocumentEnhancer"),
+              filter.inputKeys.contains(kCIInputImageKey) else { return fallback }
+        filter.setValue(image, forKey: kCIInputImageKey)
+        if filter.inputKeys.contains(kCIInputAmountKey) {
+            filter.setValue(0.72, forKey: kCIInputAmountKey)
+        }
+        guard let output = filter.outputImage else { return fallback }
+        return output.cropped(to: extent)
     }
 }

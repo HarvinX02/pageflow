@@ -134,4 +134,30 @@ final class PageImageProcessorTests: XCTestCase {
         XCTAssertEqual(center.first?.x ?? -1, 0.5, accuracy: 0.0001)
         XCTAssertEqual(center.first?.y ?? -1, 0.633333333, accuracy: 0.0001)
     }
+
+    func testEnhancedImageFilterRendersWithOrWithoutDocumentFilterSupport() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 240), format: format).image { context in
+            UIColor(red: 0.92, green: 0.88, blue: 0.78, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 160, height: 240))
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 24, y: 52, width: 112, height: 3))
+            context.fill(CGRect(x: 24, y: 76, width: 92, height: 3))
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pageflow-enhanced-\(UUID().uuidString)")
+            .appendingPathExtension("jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try XCTUnwrap(image.jpegData(compressionQuality: 1)).write(to: url)
+
+        let rendered = try ImageEditProcessing.render(sourceURL: url,
+                                                      corners: PagePoint.fullPage,
+                                                      quarterTurns: 0,
+                                                      filter: .enhanced)
+        XCTAssertNotNil(rendered.cgImage)
+        XCTAssertGreaterThan(rendered.size.width, 100)
+        XCTAssertGreaterThan(rendered.size.height, 100)
+    }
 }

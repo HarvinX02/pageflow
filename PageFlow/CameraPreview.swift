@@ -9,9 +9,7 @@ struct CameraPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> CameraPreviewView {
         let view = CameraPreviewView()
         view.previewLayer.session = session
-        // Show the complete video frame even when a landscape scan is inside a
-        // portrait-locked interface. Aspect-fill would cut off both book edges.
-        view.previewLayer.videoGravity = .resizeAspect
+        view.previewLayer.videoGravity = .resizeAspectFill
         return view
     }
 

@@ -24,12 +24,12 @@ Tests cover regional OCR, stability and turn decisions on rendered text pages, e
 | Remaining OCR errors and missing rows | After primary accurate OCR, plan up to six actual pixel crops for uncertain/small text, close alternatives, and rows suggested by independent text geometry. Enhance, reread and map back to the page. | Conflicting numbers are not silently replaced. Recovered rows and disagreements require review; zero errors are not promised. |
 | Stable scene still does not capture | Every 24×32 fingerprint cell averages 64 area samples, reducing false changes from tiny corner shifts across strokes. Briefly missing real outlines can be reused for at most 220ms only when content difference is below 0.035. Sustained structural change can confirm a turn missed between analyzed frames. | First/later stability remains 0.28s/0.36s with at least three frames and a one-second cooldown. There is no timeout-triggered forced capture. |
 | Landscape capture under rotation lock | CoreMotion gravity works independently of interface rotation lock. Automatic, fixed portrait and fixed left/right landscape modes share orientation across preview, outline and photo. | Flat or diagonal positions retain the last reliable orientation; a manual mode is available. Orientation freezes during capture. |
-| Bottom controls obscure portrait preview | A header chevron collapses/expands bottom status and controls and persists the choice. Start/Pause, page count and more actions remain at the top. | Collapsing does not pause scanning. Landscape capture still hides the bottom area automatically. |
+| Bottom controls obscure portrait preview | The chevron at the right of the top toolbar collapses/expands bottom status and controls; when collapsed, the expand chevron moves to the lower-right corner while Start/Pause, page count and more actions remain at the top. | Collapsing does not pause scanning. Landscape capture uses side toolbars. |
 | Inconsistent and stretched text | Cluster body line heights per page, use one system font family/weight and a few size levels. CoreText draws natural glyph proportions at scanned line/column positions. | Exact source fonts, colors and table rules are not reproduced. An unusually long corrected line may need a smaller font to fit its column completely. |
 
 Re-export existing documents to apply new typography; recognition improvements require reprocessing the page. Line corrections retain their boxes, while free-form edits retain current text and explicit line breaks without restoring stale OCR. Original-layout text PDF, scan-image PDF, individual images and stitched images remain separate outputs.
 
-Open the header **… → Scan orientation** for automatic/fixed landscape; use the down/up chevron to hide/show bottom controls; review candidates and recovered rows in **Pages → Compare / Line correction**; choose **Finish → Original-layout text PDF preview** and inspect before sharing. Bulk reprocessing protects manual corrections; confirmed single-page recognition replaces that page's edits.
+Open the header **… → Scan orientation** for automatic/fixed landscape; in portrait, use the top-right down chevron to hide bottom controls and the lower-right up chevron to restore them; in landscape, use the rotated icon rail on the left and Start/Pause at mid-right. Review candidates and recovered rows in **Pages → Compare / Line correction**; choose **Finish → Original-layout text PDF preview** and inspect before sharing. Bulk reprocessing protects manual corrections; confirmed single-page recognition replaces that page's edits.
 
 ## Workflow
 
@@ -96,7 +96,7 @@ Automatic orientation uses CoreMotion gravity at 10Hz, falling back to the accel
 
 Preview, Vision analysis, green outline and photo share that orientation. It freezes during capture; stale outline messages from another orientation are ignored. A changed orientation requires stability again while retaining the last-page fingerprint. This controls scanning and does not change the iOS Control Center rotation-lock setting.
 
-Landscape capture automatically hides the bottom area. In portrait, the header chevron hides/shows it and remembers the preference across launches. The header keeps status, Start/Pause, page count and the menu for orientation, single/spread mode, manual capture and Finish. Hiding controls itself never changes capture state.
+The camera preview uses fill mode across the screen. The top and landscape-left toolbars are transparent overlays rather than filled bands. Landscape capture automatically hides the bottom area, keeps rotated icon actions on the left, and places Start/Pause at mid-right. In portrait, the top-right header chevron hides/shows the bottom area and remembers the preference across launches; the lower-right chevron restores it. Hiding controls itself never changes capture state.
 
 ### Green-outline crop, centered single leaf, and spread splitting
 
@@ -145,6 +145,10 @@ Enter a watermark **phrase** in the page list to remove literal, case-insensitiv
 This is not a generic image-watermark-removal algorithm. OCR can read a watermark as different characters, and it cannot reliably distinguish a watermark that matches body text. Removed text is not automatically restored. Review the Text page and PDF preview; stop filtering and re-run OCR from the source image, or correct text manually, if necessary.
 
 Image PDFs, individual page images, and stitched images retain source appearance and **do not automatically remove image watermarks**. The app adds no watermark of its own. Text outputs continue applying the configured phrase filter.
+
+### Local document enhancement
+
+Page detail → Image color → Enhanced now prefers the system `CIDocumentEnhancer` for paper-background and readability improvement, with the previous contrast/brightness adjustment as a safe fallback when the filter is unavailable or produces no output. The edit creates a rebuildable page version, never replaces the complete source image, and requires no network. Curved-page flattening, finger erasure, and glare repair are not claimed as ordinary filters; see [offline continuous-scan research](docs/OFFLINE_CONTINUOUS_SCAN_RESEARCH.md).
 
 ### Recycle bin, restoration, and compatibility
 
