@@ -9,15 +9,21 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
 
-## Latest validated version: 0.1.0 (16)
+## Latest validated version: 0.1.0 (22)
 
-All five fixes passed [GitHub Actions build 16](https://github.com/HarvinX02/pageflow-ios/actions/runs/36717734290): **115 simulator tests, zero failures**, successful Debug compilation, Release archive, signed App Store IPA export and TestFlight upload. Validated commit: `71c7bb5`. Update to `0.1.0 (16)` after Apple processing completes. Subsequent documentation commits record results and examples without changing the tested app code.
+The landscape UI fix passed [GitHub Actions build 22](https://github.com/HarvinX02/pageflow-ios/actions/runs/37201807141): tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload all succeeded. Validated commit: `4700cd6`. Build `0.1.0 (22)` is uploaded and assigned to the internal testing group; App Store Connect reports “Ready to Submit”.
 
-Tests cover regional OCR, stability and turn decisions on rendered text pages, exposure counterexamples, gravity orientation, PDF glyph proportions and column boundaries, plus originals, crops, correction, imports, backups and recovery. The bilingual PDF sample was visually checked. Real-iPhone latency, difficult lighting, thick-book gutters, misses/duplicates and OCR accuracy still need physical-device measurements. Algorithm thresholds are not measured capture speed.
+Tests cover regional OCR, stability and turn decisions on rendered text pages, exposure counterexamples, gravity orientation, PDF glyph proportions and column boundaries, plus originals, crops, correction, imports, backups and recovery. The bilingual PDF sample was visually checked. Real-iPhone landscape framing, capture latency, difficult lighting, thick-book gutters, misses/duplicates and OCR accuracy still need physical-device measurements. Algorithm thresholds are not measured capture speed.
+
+## October 4, 2026 iteration: landscape UI and rotation-lock regression
+
+This iteration fixes disappearing and unstable landscape controls reported during device testing. `b46874f` first made SwiftUI choose the landscape layout from the actual window size, preventing the physical gravity direction from switching controls before the interface rotation completed. After build `0.1.0 (21)` passed CI and uploaded, testing showed that a device with portrait orientation lock keeps a portrait window size, so the landscape controls disappeared. `4700cd6` adds a stable physical-orientation fallback: normal rotations prefer the window size, while rotation lock uses the CoreMotion direction from `CameraScanner`. The camera preview still uses `AVCaptureDevice.RotationCoordinator`; the transparent left rail, centered top status, and right-side Start/Pause placement remain unchanged.
+
+Build `21` records the window-size regression; build `22` passed GitHub Actions tests, archiving, and TestFlight upload. A real iPhone must still verify ordinary rotation, portrait lock, both landscape directions, full-screen preview, and button interaction; CI cannot replace physical-camera validation.
 
 ## Current fixes: recognition, stable capture, orientation, visibility, and typography
 
-**Status: build 16 passed and was uploaded to TestFlight.** Continuous page turns, the one-second interval after successful capture, green-outline crops, retained originals, recycle-bin protection, and text PDF/TXT page order remain in place. Physical-device results still need checking.
+**Status: build 22 passed and was uploaded to TestFlight.** Continuous page turns, the one-second interval after successful capture, green-outline crops, retained originals, recycle-bin protection, and text PDF/TXT page order remain in place. Physical-device results still need checking.
 
 | User problem | Implementation and principle | Limits |
 | --- | --- | --- |
