@@ -157,6 +157,12 @@ struct ContentView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottom) {
+            if bottomControlsCollapsed {
+                portraitCaptureButton
+                    .padding(.bottom, 18)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if bottomControlsCollapsed {
                 collapseControlsButton
@@ -351,7 +357,6 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(-1)
 
-            if !showsBottomControls { compactCaptureButton }
             scannerActionsMenu
             pagesHeaderButton
             if !usesLandscapeScannerLayout && !bottomControlsCollapsed { collapseControlsButton }
@@ -360,19 +365,6 @@ struct ContentView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .shadow(color: .black.opacity(0.82), radius: 4, y: 1)
-    }
-
-    private var compactCaptureButton: some View {
-        Button { scanner.autoEnabled.toggle() } label: {
-            Image(systemName: scanner.autoEnabled ? "pause.fill" : "play.fill")
-                .font(.system(size: 16, weight: .bold))
-                .frame(width: 38, height: 42)
-        }
-        .buttonStyle(.plain)
-        .background(scanner.autoEnabled ? Color(red: 0.70, green: 0.38, blue: 0.24) :
-            Color(red: 0.24, green: 0.55, blue: 0.39), in: RoundedRectangle(cornerRadius: 10))
-        .accessibilityLabel(scanner.autoEnabled ? "暂停扫描" : "开始扫描")
-        .disabled(navigationLocked || scanner.permissionDenied)
     }
 
     private var pagesHeaderButton: some View {
@@ -400,12 +392,25 @@ struct ContentView: View {
         .accessibilityHint("只改变工具栏显示，不影响连续扫描")
     }
 
-    private var landscapeControlRotation: Angle {
-        switch scanner.frameOrientation {
-        case .landscapeLeft: return .degrees(90)
-        case .landscapeRight: return .degrees(-90)
-        case .portrait, .portraitUpsideDown: return .zero
+    private var portraitCaptureButton: some View {
+        VStack(spacing: 5) {
+            Button { scanner.autoEnabled.toggle() } label: {
+                Image(systemName: scanner.autoEnabled ? "pause.fill" : "play.fill")
+                    .font(.system(size: 19, weight: .bold))
+                    .frame(width: 58, height: 58)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.circle)
+            .tint(scanner.autoEnabled ? Color(red: 0.70, green: 0.38, blue: 0.24) :
+                Color(red: 0.24, green: 0.55, blue: 0.39))
+            .accessibilityLabel(scanner.autoEnabled ? "暂停扫描" : "开始扫描")
+            .disabled(navigationLocked || scanner.permissionDenied)
+
+            Text(scanner.autoEnabled ? "暂停" : "开始")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white)
         }
+        .shadow(color: .black.opacity(0.82), radius: 4)
     }
 
     private var landscapeToolbar: some View {
@@ -414,7 +419,6 @@ struct ContentView: View {
                 Image(systemName: "folder")
                     .font(.system(size: 19, weight: .medium))
                     .frame(width: 46, height: 46)
-                    .rotationEffect(landscapeControlRotation)
             }
             .accessibilityLabel("扫描任务")
             .disabled(navigationLocked || library.replacementTargetPageID != nil)
@@ -445,7 +449,6 @@ struct ContentView: View {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 20, weight: .medium))
                 .frame(width: 46, height: 46)
-                .rotationEffect(landscapeControlRotation)
         }
         .accessibilityLabel("扫描方向与更多操作")
     }
@@ -455,7 +458,6 @@ struct ContentView: View {
             Image(systemName: "square.stack")
                 .font(.system(size: 19, weight: .medium))
                 .frame(width: 46, height: 46)
-                .rotationEffect(landscapeControlRotation)
         }
         .accessibilityLabel("查看已扫描的 \(library.activePages.count) 页")
         .disabled(navigationLocked || library.replacementTargetPageID != nil)
@@ -465,7 +467,6 @@ struct ContentView: View {
         HStack(spacing: 7) {
             Image(systemName: isPreparingPreview ? "doc.text" :
                 (scanner.autoEnabled ? "viewfinder" : "pause.circle"))
-                .rotationEffect(landscapeControlRotation)
             Text(statusText)
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
@@ -487,7 +488,6 @@ struct ContentView: View {
             Image(systemName: scanner.autoEnabled ? "pause.fill" : "play.fill")
                 .font(.system(size: 19, weight: .bold))
                 .frame(width: 58, height: 58)
-                .rotationEffect(landscapeControlRotation)
         }
         .buttonStyle(.borderedProminent)
         .tint(scanner.autoEnabled ? Color(red: 0.70, green: 0.38, blue: 0.24) :
@@ -559,7 +559,9 @@ struct ContentView: View {
 
     private var controls: some View {
         VStack(spacing: 15) {
-            HStack(spacing: 15) {
+            portraitCaptureButton
+
+            HStack {
                 Picker("扫描方式", selection: $scanMode) {
                     ForEach(ScanMode.allCases) { mode in
                         Text(mode.title).tag(mode)
@@ -568,19 +570,7 @@ struct ContentView: View {
                 .pickerStyle(.segmented)
                 .accessibilityLabel("扫描方式")
                 .disabled(navigationLocked || scanner.autoEnabled || library.replacementTargetPageID != nil)
-
-                Button {
-                    scanner.autoEnabled.toggle()
-                } label: {
-                    Label(scanner.autoEnabled ? "暂停扫描" : "开始扫描",
-                          systemImage: scanner.autoEnabled ? "pause.fill" : "play.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(minWidth: 112, minHeight: 38)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(scanner.autoEnabled ? Color(red: 0.70, green: 0.38, blue: 0.24) :
-                    Color(red: 0.24, green: 0.55, blue: 0.39))
-                .disabled(navigationLocked || scanner.permissionDenied)
+                .frame(maxWidth: .infinity)
             }
 
             if !library.activePages.isEmpty {
