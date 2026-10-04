@@ -9,15 +9,15 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
 
-## October 5, 2026 pending iteration: direction-aware landscape controls
+## October 5, 2026 iteration: direction-aware landscape controls
 
 This iteration applies the approved visual sample to the landscape scanner UI. For physical clockwise `+90°` (`landscapeRight`), the toolbar is a horizontal row at the top, Start/Pause is centered at the bottom, and the scan status is centered on the right. For physical counterclockwise `-90°` (`landscapeLeft`), Start/Pause moves to the top with extra Dynamic Island clearance, the toolbar moves to the bottom, and the scan status is centered on the left. Toolbar icons, the Start/Pause icon, and the complete scan-status pill (background, icon, and text) rotate by the corresponding `+90°` or `-90°`. The camera preview remains aspect-fill with transparent overlays, and there is no `180°` landscape branch.
 
-The code and direction-angle regression test are updated, but this iteration has not yet passed GitHub Actions, archiving, or TestFlight validation. Build `0.1.0 (22)` is the previous validation baseline. The next verification must run the Actions publish workflow and test both landscape directions on a real iPhone, including Dynamic Island clearance, status readability, and button interaction.
+The code and direction-angle regression test are updated. [GitHub Actions build 24](https://github.com/HarvinX02/pageflow-ios/actions/runs/37224779065) passed tests, archiving, signed IPA export, and TestFlight upload from commit `b7f029f`, producing `0.1.0 (24)`. Both landscape directions, Dynamic Island clearance, status readability, and button interaction still need verification on a real iPhone.
 
-## Latest validated version: 0.1.0 (22)
+## Latest validated version: 0.1.0 (24)
 
-The landscape UI fix passed [GitHub Actions build 22](https://github.com/HarvinX02/pageflow-ios/actions/runs/37201807141): tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload all succeeded. Validated commit: `4700cd6`. Build `0.1.0 (22)` is uploaded and assigned to the internal testing group; App Store Connect reports “Ready to Submit”.
+The direction-aware landscape-control update passed [GitHub Actions build 24](https://github.com/HarvinX02/pageflow-ios/actions/runs/37224779065): tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload all succeeded. Validated commit: `b7f029f`. Build `0.1.0 (24)` is uploaded; it can be updated in TestFlight after Apple finishes processing. Build 22 is the pre-update baseline.
 
 Tests cover regional OCR, stability and turn decisions on rendered text pages, exposure counterexamples, gravity orientation, PDF glyph proportions and column boundaries, plus originals, crops, correction, imports, backups and recovery. The bilingual PDF sample was visually checked. Real-iPhone landscape framing, capture latency, difficult lighting, thick-book gutters, misses/duplicates and OCR accuracy still need physical-device measurements. Algorithm thresholds are not measured capture speed.
 
