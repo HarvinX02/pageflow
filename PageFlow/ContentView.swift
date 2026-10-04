@@ -81,15 +81,8 @@ struct ContentView: View {
         return index + 1
     }
 
-    private var usesLandscapeScannerLayout: Bool {
-        switch scanner.frameOrientation {
-        case .landscapeLeft, .landscapeRight: return true
-        case .portrait, .portraitUpsideDown: return false
-        }
-    }
-
     private var showsBottomControls: Bool {
-        !usesLandscapeScannerLayout && !bottomControlsCollapsed
+        !bottomControlsCollapsed
     }
 
     private var statusText: String {
@@ -126,21 +119,25 @@ struct ContentView: View {
     }
 
     private var scannerLayout: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geometry in
+            let isLandscape = geometry.size.width > geometry.size.height
 
-            CameraPreview(session: scanner.session, outline: scanner.pageOutline,
-                          orientation: scanner.frameOrientation)
-                .ignoresSafeArea()
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            if scanner.permissionDenied {
-                permissionView
-            }
+                CameraPreview(session: scanner.session, outline: scanner.pageOutline,
+                              orientation: scanner.frameOrientation)
+                    .ignoresSafeArea()
 
-            if usesLandscapeScannerLayout {
-                landscapeScannerOverlay
-            } else {
-                portraitScannerOverlay
+                if scanner.permissionDenied {
+                    permissionView
+                }
+
+                if isLandscape {
+                    landscapeScannerOverlay(availableWidth: geometry.size.width)
+                } else {
+                    portraitScannerOverlay
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -173,27 +170,27 @@ struct ContentView: View {
         }
     }
 
-    private var landscapeScannerOverlay: some View {
+    private func landscapeScannerOverlay(availableWidth: CGFloat) -> some View {
         ZStack {
             scannerNotices
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.leading, 70)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 10)
-
-            landscapeToolbar
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .padding(.leading, 10)
 
             landscapeStatusPill
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .frame(maxWidth: min(360, max(180, availableWidth - 180)),
+                       maxHeight: .infinity, alignment: .top)
                 .padding(.top, 10)
-                .padding(.horizontal, 72)
-
-            landscapeCaptureButton
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                .padding(.trailing, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .leading) {
+            landscapeToolbar
+                .padding(.leading, 10)
+        }
+        .overlay(alignment: .trailing) {
+            landscapeCaptureButton
+                .padding(.trailing, 14)
+        }
     }
 
     private var scannerNotices: some View {
@@ -359,7 +356,7 @@ struct ContentView: View {
 
             scannerActionsMenu
             pagesHeaderButton
-            if !usesLandscapeScannerLayout && !bottomControlsCollapsed { collapseControlsButton }
+            if !bottomControlsCollapsed { collapseControlsButton }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 10)
