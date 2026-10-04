@@ -2,6 +2,12 @@
 
 本文保留迭代历史；当前完整功能与参数以 [中文 README](README.md) / [English README](README.en.md) 为准。项目只做书页与文件扫描，暂不涉及宠物功能。Windows 用于修改代码，GitHub Actions 的 macOS 运行器负责 iOS 编译、测试和 TestFlight 上传。下面旧章节保留当时状态，不应将旧版永久删除等行为理解为当前实现。
 
+## 2026-10-05：按旋转方向重排横屏控件（待 CI 验证）
+
+按用户确认的视觉样本更新 `ContentView` 的横屏覆盖层：`landscapeRight` 作为从竖屏顺时针 `+90°`，工具栏放在屏幕上方，开始/暂停放在下方正中，状态提示放在右侧中间；`landscapeLeft` 作为逆时针 `-90°`，开始/暂停放在上方并留出顶部安全间距，工具栏放在下方，状态提示放在左侧中间。工具栏图标和开始/暂停图标按方向旋转，状态提示作为整体旋转，确保背景、暂停图标和文字方向一致。`CameraPreview` 仍以填充模式覆盖屏幕，控件只做透明叠加；不增加 180° 横屏分支。
+
+`ScannerFrameOrientation.controlRotationDegrees` 集中定义 UI 旋转角度，并由 XCTest 覆盖两种横屏方向。Windows 无法运行 Xcode，本轮代码修改后的 Actions、归档、TestFlight 上传和真实 iPhone 触控/灵动岛避让仍待验证；构建 `0.1.0 (22)` 为修改前基线。
+
 ## 2026-10-04：横屏界面与旋转锁定回归
 
 本轮代码提交为 `b46874f` 和 `4700cd6`，对应 GitHub Actions 构建 [21](https://github.com/HarvinX02/pageflow-ios/actions/runs/37199547140) 与 [22](https://github.com/HarvinX02/pageflow-ios/actions/runs/37201807141)。构建21的首次修复将 SwiftUI 横屏布局绑定到实际窗口宽高，解决物理方向先于系统界面旋转时的控件错位；真机反馈发现开启竖屏锁定后窗口尺寸保持竖向，横屏控件会消失。构建22在 `ContentView` 中加入稳定物理横屏方向兜底：正常界面旋转优先使用窗口宽高，旋转锁定时使用 `CameraScanner` 的 CoreMotion 方向。构建22已通过测试、归档、签名导出和 TestFlight 上传，版本为 `0.1.0 (22)`。

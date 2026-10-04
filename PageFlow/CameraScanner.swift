@@ -61,6 +61,21 @@ enum ScannerFrameOrientation: Equatable {
             return CGFloat(rawWidth) / CGFloat(rawHeight)
         }
     }
+
+    var isLandscape: Bool {
+        switch self {
+        case .landscapeLeft, .landscapeRight: return true
+        case .portrait, .portraitUpsideDown: return false
+        }
+    }
+
+    var controlRotationDegrees: CGFloat {
+        switch self {
+        case .landscapeRight: return 90
+        case .landscapeLeft: return -90
+        case .portrait, .portraitUpsideDown: return 0
+        }
+    }
 }
 
 struct ScannerCaptureRegion {

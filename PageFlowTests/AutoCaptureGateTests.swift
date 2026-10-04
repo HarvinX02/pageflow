@@ -568,6 +568,15 @@ final class ScannerFrameOrientationTests: XCTestCase {
         XCTAssertEqual(ScannerFrameOrientation.landscapeRight.photoRotationAngle, 180)
     }
 
+    func testLandscapeControlsFollowPhysicalRotationDirection() {
+        XCTAssertFalse(ScannerFrameOrientation.portrait.isLandscape)
+        XCTAssertFalse(ScannerFrameOrientation.portraitUpsideDown.isLandscape)
+        XCTAssertTrue(ScannerFrameOrientation.landscapeRight.isLandscape)
+        XCTAssertTrue(ScannerFrameOrientation.landscapeLeft.isLandscape)
+        XCTAssertEqual(ScannerFrameOrientation.landscapeRight.controlRotationDegrees, 90)
+        XCTAssertEqual(ScannerFrameOrientation.landscapeLeft.controlRotationDegrees, -90)
+    }
+
     func testVisionPointsMapToRawCaptureCoordinatesForEveryOrientation() {
         let point = CGPoint(x: 0.20, y: 0.70)
 

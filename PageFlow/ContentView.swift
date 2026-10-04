@@ -86,10 +86,7 @@ struct ContentView: View {
     }
 
     private var scannerIsPhysicallyLandscape: Bool {
-        switch scanner.frameOrientation {
-        case .landscapeLeft, .landscapeRight: return true
-        case .portrait, .portraitUpsideDown: return false
-        }
+        scanner.frameOrientation.isLandscape
     }
 
     private var statusText: String {
@@ -141,7 +138,7 @@ struct ContentView: View {
                 }
 
                 if isLandscape {
-                    landscapeScannerOverlay(availableWidth: geometry.size.width)
+                    landscapeScannerOverlay
                 } else {
                     portraitScannerOverlay
                 }
@@ -177,26 +174,46 @@ struct ContentView: View {
         }
     }
 
-    private func landscapeScannerOverlay(availableWidth: CGFloat) -> some View {
+    private var landscapeScannerOverlay: some View {
+        let rotationDegrees = scanner.frameOrientation.controlRotationDegrees
+        let isClockwise = scanner.frameOrientation == .landscapeRight
+
         ZStack {
             scannerNotices
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.leading, 70)
                 .padding(.top, 10)
-
-            landscapeStatusPill
-                .frame(maxWidth: min(360, max(180, availableWidth - 180)),
-                       maxHeight: .infinity, alignment: .top)
-                .padding(.top, 10)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .leading) {
-            landscapeToolbar
-                .padding(.leading, 10)
+        .overlay(alignment: .top) {
+            if isClockwise {
+                landscapeToolbar(rotationDegrees: rotationDegrees)
+                    .padding(.top, 10)
+            } else {
+                landscapeCaptureButton(rotationDegrees: rotationDegrees)
+                    .padding(.top, 56)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if isClockwise {
+                landscapeCaptureButton(rotationDegrees: rotationDegrees)
+                    .padding(.bottom, 14)
+            } else {
+                landscapeToolbar(rotationDegrees: rotationDegrees)
+                    .padding(.bottom, 10)
+            }
         }
         .overlay(alignment: .trailing) {
-            landscapeCaptureButton
-                .padding(.trailing, 14)
+            if isClockwise {
+                landscapeStatusPill(rotationDegrees: rotationDegrees)
+                    .padding(.trailing, 12)
+            }
+        }
+        .overlay(alignment: .leading) {
+            if !isClockwise {
+                landscapeStatusPill(rotationDegrees: rotationDegrees)
+                    .padding(.leading, 12)
+            }
         }
     }
 
@@ -417,24 +434,22 @@ struct ContentView: View {
         .shadow(color: .black.opacity(0.82), radius: 4)
     }
 
-    private var landscapeToolbar: some View {
-        VStack(spacing: 10) {
+    private func landscapeToolbar(rotationDegrees: CGFloat) -> some View {
+        HStack(spacing: 10) {
             Button { showingLibrary = true } label: {
-                Image(systemName: "folder")
-                    .font(.system(size: 19, weight: .medium))
-                    .frame(width: 46, height: 46)
+                landscapeIcon("folder", rotationDegrees: rotationDegrees)
             }
             .accessibilityLabel("扫描任务")
             .disabled(navigationLocked || library.replacementTargetPageID != nil)
 
-            landscapeActionsMenu
-            landscapePagesButton
+            landscapeActionsMenu(rotationDegrees: rotationDegrees)
+            landscapePagesButton(rotationDegrees: rotationDegrees)
         }
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.82), radius: 4)
     }
 
-    private var landscapeActionsMenu: some View {
+    private func landscapeActionsMenu(rotationDegrees: CGFloat) -> some View {
         Menu {
             scanDirectionMenu
             Picker("单页或双页", selection: $scanMode) {
@@ -450,24 +465,20 @@ struct ContentView: View {
             }
             .disabled(!isPreparingPreview && (library.activePages.isEmpty || scanner.isCapturing || library.replacementTargetPageID != nil))
         } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.system(size: 20, weight: .medium))
-                .frame(width: 46, height: 46)
+            landscapeIcon("ellipsis.circle", rotationDegrees: rotationDegrees)
         }
         .accessibilityLabel("扫描方向与更多操作")
     }
 
-    private var landscapePagesButton: some View {
+    private func landscapePagesButton(rotationDegrees: CGFloat) -> some View {
         Button { showingPages = true } label: {
-            Image(systemName: "square.stack")
-                .font(.system(size: 19, weight: .medium))
-                .frame(width: 46, height: 46)
+            landscapeIcon("square.stack", rotationDegrees: rotationDegrees)
         }
         .accessibilityLabel("查看已扫描的 \(library.activePages.count) 页")
         .disabled(navigationLocked || library.replacementTargetPageID != nil)
     }
 
-    private var landscapeStatusPill: some View {
+    private func landscapeStatusPill(rotationDegrees: CGFloat) -> some View {
         HStack(spacing: 7) {
             Image(systemName: isPreparingPreview ? "doc.text" :
                 (scanner.autoEnabled ? "viewfinder" : "pause.circle"))
@@ -485,13 +496,15 @@ struct ContentView: View {
         .padding(.vertical, 8)
         .background(.black.opacity(0.34), in: Capsule())
         .shadow(color: .black.opacity(0.82), radius: 4)
+        .rotationEffect(.degrees(Double(rotationDegrees)))
     }
 
-    private var landscapeCaptureButton: some View {
+    private func landscapeCaptureButton(rotationDegrees: CGFloat) -> some View {
         Button { scanner.autoEnabled.toggle() } label: {
             Image(systemName: scanner.autoEnabled ? "pause.fill" : "play.fill")
                 .font(.system(size: 19, weight: .bold))
                 .frame(width: 58, height: 58)
+                .rotationEffect(.degrees(Double(rotationDegrees)))
         }
         .buttonStyle(.borderedProminent)
         .buttonBorderShape(.circle)
@@ -499,6 +512,13 @@ struct ContentView: View {
             Color(red: 0.24, green: 0.55, blue: 0.39))
         .accessibilityLabel(scanner.autoEnabled ? "暂停扫描" : "开始扫描")
         .disabled(navigationLocked || scanner.permissionDenied)
+    }
+
+    private func landscapeIcon(_ symbol: String, rotationDegrees: CGFloat) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 19, weight: .medium))
+            .frame(width: 46, height: 46)
+            .rotationEffect(.degrees(Double(rotationDegrees)))
     }
 
     private var scannerActionsMenu: some View {
