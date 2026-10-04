@@ -2,9 +2,9 @@
 
 本文保留迭代历史；当前完整功能与参数以 [中文 README](README.md) / [English README](README.en.md) 为准。项目只做书页与文件扫描，暂不涉及宠物功能。Windows 用于修改代码，GitHub Actions 的 macOS 运行器负责 iOS 编译、测试和 TestFlight 上传。下面旧章节保留当时状态，不应将旧版永久删除等行为理解为当前实现。
 
-## 2026-10-05：修正横屏顺逆时针映射（待 CI 验证）
+## 2026-10-05：修正横屏顺逆时针映射（CI 已验证）
 
-基于构建24的真机反馈，交换横屏 UI 对 `landscapeLeft` 与 `landscapeRight` 的顺逆时针映射：现在 `landscapeLeft` 对应顺时针 `+90°`，`landscapeRight` 对应逆时针 `-90°`。本次只调整工具栏、开始/暂停和状态提示的 UI 方向映射，不改变 Vision、照片旋转角度或相机采集坐标。新的 Actions、归档、TestFlight 上传和真实 iPhone 验证待完成。
+基于构建24的真机反馈，交换横屏 UI 对 `landscapeLeft` 与 `landscapeRight` 的顺逆时针映射：现在 `landscapeLeft` 对应顺时针 `+90°`，`landscapeRight` 对应逆时针 `-90°`。本次只调整工具栏、开始/暂停和状态提示的 UI 方向映射，不改变 Vision、照片旋转角度或相机采集坐标。GitHub Actions [构建25](https://github.com/HarvinX02/pageflow-ios/actions/runs/37225801976) 已通过测试、归档、签名导出和 TestFlight 上传，代码提交为 `e8571bb`，版本为 `0.1.0 (25)`。真实 iPhone 验证仍待完成。
 
 ## 2026-10-05：按旋转方向重排横屏控件（CI 已验证）
 
