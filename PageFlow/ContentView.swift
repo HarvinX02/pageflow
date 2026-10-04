@@ -85,6 +85,13 @@ struct ContentView: View {
         !bottomControlsCollapsed
     }
 
+    private var scannerIsPhysicallyLandscape: Bool {
+        switch scanner.frameOrientation {
+        case .landscapeLeft, .landscapeRight: return true
+        case .portrait, .portraitUpsideDown: return false
+        }
+    }
+
     private var statusText: String {
         if replacementIsSaving { return "正在保存重扫页，原页将在成功后移入回收站" }
         if let number = replacementPageNumber, !scanner.autoEnabled {
@@ -120,7 +127,7 @@ struct ContentView: View {
 
     private var scannerLayout: some View {
         GeometryReader { geometry in
-            let isLandscape = geometry.size.width > geometry.size.height
+            let isLandscape = geometry.size.width > geometry.size.height || scannerIsPhysicallyLandscape
 
             ZStack {
                 Color.black.ignoresSafeArea()
