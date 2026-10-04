@@ -178,7 +178,7 @@ struct ContentView: View {
         let rotationDegrees = scanner.frameOrientation.controlRotationDegrees
         let isClockwise = scanner.frameOrientation == .landscapeRight
 
-        ZStack {
+        return ZStack {
             scannerNotices
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.leading, 70)
