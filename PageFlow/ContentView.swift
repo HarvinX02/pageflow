@@ -54,7 +54,7 @@ struct ContentView: View {
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var scanner = CameraScanner()
-    @AppStorage("pageflow.scanner.bottomControlsCollapsed") private var bottomControlsCollapsed = false
+    @AppStorage("pageflow.scanner.bottomControlsCollapsed.v2") private var bottomControlsCollapsed = true
     @State private var scanMode: ScanMode = .spread
     @State private var showingLibrary = false
     @State private var showingPages = false
@@ -490,6 +490,7 @@ struct ContentView: View {
                 .frame(width: 58, height: 58)
         }
         .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.circle)
         .tint(scanner.autoEnabled ? Color(red: 0.70, green: 0.38, blue: 0.24) :
             Color(red: 0.24, green: 0.55, blue: 0.39))
         .accessibilityLabel(scanner.autoEnabled ? "暂停扫描" : "开始扫描")
@@ -559,8 +560,6 @@ struct ContentView: View {
 
     private var controls: some View {
         VStack(spacing: 15) {
-            portraitCaptureButton
-
             HStack {
                 Picker("扫描方式", selection: $scanMode) {
                     ForEach(ScanMode.allCases) { mode in
@@ -612,10 +611,14 @@ struct ContentView: View {
             .padding(.horizontal, 15)
         }
         .padding(.horizontal, 18)
-        .padding(.top, 15)
+        .padding(.top, 56)
         .padding(.bottom, 11)
         .foregroundStyle(.white)
-        .background(Color(red: 0.10, green: 0.19, blue: 0.17))
+        .background(.black.opacity(0.68))
+        .overlay(alignment: .top) {
+            portraitCaptureButton
+                .offset(y: -36)
+        }
     }
 
     private var filmstrip: some View {
