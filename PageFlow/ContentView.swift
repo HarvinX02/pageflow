@@ -176,7 +176,7 @@ struct ContentView: View {
 
     private var landscapeScannerOverlay: some View {
         let rotationDegrees = scanner.frameOrientation.controlRotationDegrees
-        let isClockwise = scanner.frameOrientation == .landscapeRight
+        let isClockwise = scanner.frameOrientation == .landscapeLeft
 
         return ZStack {
             scannerNotices
