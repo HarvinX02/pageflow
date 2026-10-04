@@ -433,6 +433,10 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
     private var configured = false
     private var activePhotoDelegates: [UUID: PhotoCaptureDelegate] = [:]
     private var cameraDevice: AVCaptureDevice?
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
+    private var captureRotationAngle: CGFloat = 90
+    private var analysisCaptureRotationAngle: CGFloat = 90
 
     // Mutated only on analysisQueue.
     private var gate = AutoCaptureGate()
@@ -593,7 +597,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             }
             emit(.status("正在扫描"))
             requestPhoto(scansSpread: scansSpread, token: token, region: region,
-                         orientation: frameOrientation)
+                         orientation: frameOrientation, captureAngle: analysisCaptureRotationAngle)
         }
     }
 
@@ -615,6 +619,23 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         guard session.canAddInput(input) else { throw ScannerError.configurationFailed }
         session.addInput(input)
         cameraDevice = camera
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: nil)
+        rotationCoordinator = coordinator
+        captureRotationAngle = coordinator.videoRotationAngleForHorizonLevelCapture
+        analysisQueue.async { [weak self] in
+            self?.analysisCaptureRotationAngle = coordinator.videoRotationAngleForHorizonLevelCapture
+        }
+        rotationObservation?.invalidate()
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) {
+            [weak self] _, change in
+            guard let angle = change.newValue else { return }
+            self?.analysisQueue.async { [weak self] in
+                self?.analysisCaptureRotationAngle = angle
+            }
+            self?.sessionQueue.async { [weak self] in
+                self?.captureRotationAngle = angle
+            }
+        }
         guard session.canAddOutput(videoOutput) else { throw ScannerError.configurationFailed }
         session.addOutput(videoOutput)
         guard session.canAddOutput(photoOutput) else { throw ScannerError.configurationFailed }
@@ -624,8 +645,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             connection.videoRotationAngle = 0
         }
         if let connection = photoOutput.connection(with: .video),
-           connection.isVideoRotationAngleSupported(frameOrientation.photoRotationAngle) {
-            connection.videoRotationAngle = frameOrientation.photoRotationAngle
+           connection.isVideoRotationAngleSupported(captureRotationAngle) {
+            connection.videoRotationAngle = captureRotationAngle
         }
 
         videoOutput.alwaysDiscardsLateVideoFrames = true
@@ -787,7 +808,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             emit(.status(message))
         }
         if outcome == .captureNow, let region = captureRegion {
-            requestPhoto(scansSpread: scansSpread, token: token, region: region, orientation: orientation)
+            requestPhoto(scansSpread: scansSpread, token: token, region: region, orientation: orientation,
+                         captureAngle: analysisCaptureRotationAngle)
         }
     }
 
@@ -795,7 +817,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         scansSpread: Bool,
         token: UUID,
         region: ScannerCaptureRegion,
-        orientation: ScannerFrameOrientation
+        orientation: ScannerFrameOrientation,
+        captureAngle: CGFloat
     ) {
         lockedCaptureRegion = region
         emit(.outline(region.corners, orientation))
@@ -809,8 +832,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 return
             }
             if let connection = photoOutput.connection(with: .video),
-               connection.isVideoRotationAngleSupported(orientation.photoRotationAngle) {
-                connection.videoRotationAngle = orientation.photoRotationAngle
+               connection.isVideoRotationAngleSupported(captureAngle) {
+                connection.videoRotationAngle = captureAngle
             }
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
             settings.photoQualityPrioritization = .balanced

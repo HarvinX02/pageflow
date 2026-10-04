@@ -8,12 +8,13 @@ struct CameraPreview: UIViewRepresentable {
 
     func makeUIView(context: Context) -> CameraPreviewView {
         let view = CameraPreviewView()
-        view.previewLayer.session = session
+        view.updateSession(session)
         view.previewLayer.videoGravity = .resizeAspectFill
         return view
     }
 
     func updateUIView(_ uiView: CameraPreviewView, context: Context) {
+        uiView.updateSession(session)
         uiView.updateOutline(outline, orientation: orientation)
     }
 }
@@ -28,6 +29,9 @@ final class CameraPreviewView: UIView {
     private let outlineLayer = CAShapeLayer()
     private var outline: [CGPoint]?
     private var frameOrientation = ScannerFrameOrientation.portrait
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
+    private weak var coordinatedDevice: AVCaptureDevice?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -42,9 +46,23 @@ final class CameraPreviewView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        configureRotationCoordinator(force: true)
+    }
+
+    func updateSession(_ session: AVCaptureSession) {
+        if previewLayer.session !== session {
+            previewLayer.session = session
+            configureRotationCoordinator(force: true)
+        } else {
+            configureRotationCoordinator()
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        configureOrientation()
+        configureRotationCoordinator()
         outlineLayer.frame = bounds
         drawOutline()
     }
@@ -52,14 +70,37 @@ final class CameraPreviewView: UIView {
     func updateOutline(_ points: [CGPoint]?, orientation: ScannerFrameOrientation) {
         frameOrientation = orientation
         outline = points
-        configureOrientation()
+        configureRotationCoordinator()
         drawOutline()
     }
 
-    private func configureOrientation() {
+    private func configureRotationCoordinator(force: Bool = false) {
+        guard window != nil else { return }
+        guard let device = previewLayer.session?.inputs
+            .compactMap({ ($0 as? AVCaptureDeviceInput)?.device }).first else {
+            applyPreviewRotation(nil)
+            return
+        }
+        if !force, rotationCoordinator != nil, coordinatedDevice === device {
+            applyPreviewRotation(rotationCoordinator?.videoRotationAngleForHorizonLevelPreview)
+            return
+        }
+        rotationObservation?.invalidate()
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
+        rotationCoordinator = coordinator
+        coordinatedDevice = device
+        applyPreviewRotation(coordinator.videoRotationAngleForHorizonLevelPreview)
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) {
+            [weak self] _, change in
+            self?.applyPreviewRotation(change.newValue)
+        }
+    }
+
+    private func applyPreviewRotation(_ angle: CGFloat?) {
+        let angle = angle ?? frameOrientation.photoRotationAngle
         guard let connection = previewLayer.connection,
-              connection.isVideoRotationAngleSupported(frameOrientation.photoRotationAngle) else { return }
-        connection.videoRotationAngle = frameOrientation.photoRotationAngle
+              connection.isVideoRotationAngleSupported(angle) else { return }
+        connection.videoRotationAngle = angle
     }
 
     private func drawOutline() {
