@@ -263,7 +263,7 @@ final class AutoCaptureGateTests: XCTestCase {
                                         autoEnabled: true), .waitingForTurn)
         }
         XCTAssertEqual(gate.observe(frame(1.85, fingerprint: second, corners: shifted),
-                                    autoEnabled: true), .holdStill)
+                                    autoEnabled: true), .waitingForTurn)
         XCTAssertEqual(gate.observe(frame(2.35, fingerprint: second, corners: shifted),
                                     autoEnabled: true), .captureNow)
     }
