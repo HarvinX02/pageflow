@@ -309,10 +309,17 @@ enum LayoutTextExporter {
         }
         var rows = [[OCRTextLine]]()
         for line in valid {
-            if let index = rows.indices.last, let anchor = rows[index].first,
-               abs(anchor.box.midY - line.box.midY) < min(anchor.box.height, line.box.height) * 0.48 {
-                rows[index].append(line)
-            } else { rows.append([line]) }
+            if let index = rows.indices.last {
+                let row = rows[index]
+                let center = median(row.map(\.box.midY))
+                let smallestHeight = min(row.map(\.box.height).min() ?? line.box.height, line.box.height)
+                let tolerance = max(0.006, smallestHeight * 0.82)
+                if abs(center - line.box.midY) < tolerance {
+                    rows[index].append(line)
+                    continue
+                }
+            }
+            rows.append([line])
         }
         return rows.map { $0.sorted { $0.box.minX < $1.box.minX } }
     }

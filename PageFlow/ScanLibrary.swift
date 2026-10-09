@@ -1399,8 +1399,11 @@ final class ScanLibrary: ObservableObject {
                 analysis.text, removing: documents[documentIndex].watermarkText
             )
             failedOCRPageIDs.remove(pageID)
-            let previous = documents[documentIndex].pages.prefix(pageIndex).suffix(6).compactMap(\.analysis)
-            let duplicate = shouldReview && previous.contains { PageDuplicateDetector.isDuplicate(analysis, of: $0) }
+            let previous = documents[documentIndex].pages.prefix(pageIndex).suffix(2).compactMap(\.analysis)
+            let duplicate = shouldReview && previous.contains {
+                PageDuplicateDetector.isRecentDuplicate(analysis, of: $0) ||
+                PageDuplicateDetector.isDuplicate(analysis, of: $0)
+            }
             if shouldReview && (duplicate || obstructed) {
                 let document = documents[documentIndex]
                 let page = document.pages[pageIndex]

@@ -3,11 +3,11 @@ import Foundation
 
 /// Runs on the video analysis queue. Timestamps must come from one monotonic clock.
 struct AutoCaptureGate {
-    static let minimumCaptureInterval: TimeInterval = 1.0
+    static let minimumCaptureInterval: TimeInterval = 1.5
     static let minimumPageArea: CGFloat = 0.12
     private static let firstPageSettleTime: TimeInterval = 0.28
-    private static let nextPageSettleTime: TimeInterval = 0.36
-    private static let contentChangeSettleTime: TimeInterval = 0.60
+    private static let nextPageSettleTime: TimeInterval = 0.48
+    private static let contentChangeSettleTime: TimeInterval = 0.90
 
     struct Observation {
         let timestamp: TimeInterval
@@ -15,7 +15,17 @@ struct AutoCaptureGate {
         let corners: [CGPoint]
         /// Grayscale samples resampled into a page-relative grid.
         let fingerprint: [UInt8]
+        var textOpening: String?
         var cameraIsFocusing: Bool = false
+
+        init(timestamp: TimeInterval, corners: [CGPoint], fingerprint: [UInt8],
+             textOpening: String? = nil, cameraIsFocusing: Bool = false) {
+            self.timestamp = timestamp
+            self.corners = corners
+            self.fingerprint = fingerprint
+            self.textOpening = textOpening
+            self.cameraIsFocusing = cameraIsFocusing
+        }
     }
 
     enum Outcome: Equatable {
@@ -37,6 +47,7 @@ struct AutoCaptureGate {
         let timestamp: TimeInterval
         let corners: [CGPoint]
         let fingerprint: [UInt8]
+        let textOpening: String?
     }
 
     private var previous: Sample?
@@ -44,7 +55,9 @@ struct AutoCaptureGate {
     private var stableFrames = 0
     private var missingFrames = 0
     private var capturedFingerprint: [UInt8]?
+    private var capturedOpenings = [String]()
     private var pendingFingerprint: [UInt8]?
+    private var pendingOpening: String?
     private var sawTurn = false
     private var sawPhysicalTurn = false
     private var contentChangeSince: TimeInterval?
@@ -90,7 +103,8 @@ struct AutoCaptureGate {
         let current = Sample(
             timestamp: observation.timestamp,
             corners: observation.corners,
-            fingerprint: observation.fingerprint
+            fingerprint: observation.fingerprint,
+            textOpening: normalizedOpening(observation.textOpening)
         )
 
         var movementReason: WaitingReason?
@@ -122,6 +136,16 @@ struct AutoCaptureGate {
 
         if let capturedFingerprint {
             let difference = fingerprintDistance(capturedFingerprint, current.fingerprint)
+            let repeatedOpening = current.textOpening.map { opening in
+                capturedOpenings.contains { similarOpening($0, opening) }
+            } ?? false
+            if repeatedOpening && difference < 0.045 {
+                sawTurn = false
+                sawPhysicalTurn = false
+                contentChangeSince = nil
+                waitingReason = .unchangedPage
+                return .waitingForTurn
+            }
             if difference >= 0.008, isGlobalToneChange(capturedFingerprint, current.fingerprint) {
                 sawTurn = false
                 sawPhysicalTurn = false
@@ -167,6 +191,7 @@ struct AutoCaptureGate {
         }
 
         pendingFingerprint = current.fingerprint
+        pendingOpening = current.textOpening
         captureInProgress = true
         sawTurn = false
         sawPhysicalTurn = false
@@ -179,6 +204,7 @@ struct AutoCaptureGate {
         guard !captureInProgress, timestamp.isFinite, timestamp >= cooldownUntil else { return false }
         captureInProgress = true
         pendingFingerprint = previous?.fingerprint
+        pendingOpening = previous?.textOpening
         sawTurn = false
         sawPhysicalTurn = false
         contentChangeSince = nil
@@ -190,11 +216,16 @@ struct AutoCaptureGate {
         if success {
             cooldownUntil = timestamp + Self.minimumCaptureInterval
             if let pendingFingerprint { capturedFingerprint = pendingFingerprint }
+            if let pendingOpening {
+                capturedOpenings.append(pendingOpening)
+                if capturedOpenings.count > 2 { capturedOpenings.removeFirst() }
+            }
         }
         if let capturedFingerprint, let previous {
             sawTurn = sawTurn || fingerprintDistance(capturedFingerprint, previous.fingerprint) > 0.085
         }
         pendingFingerprint = nil
+        pendingOpening = nil
         captureInProgress = false
         contentChangeSince = nil
         stableSince = previous?.timestamp
@@ -286,5 +317,18 @@ struct AutoCaptureGate {
             total + abs((Double(pair.0) - leftMean) - (Double(pair.1) - rightMean))
         }
         return total / (Double(lhs.count) * 255)
+    }
+
+    private func normalizedOpening(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let scalars = text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
+        let opening = String(String.UnicodeScalarView(scalars)).prefix(8)
+        return opening.count >= 8 ? String(opening) : nil
+    }
+
+    private func similarOpening(_ lhs: String, _ rhs: String) -> Bool {
+        let first = Array(lhs), second = Array(rhs)
+        guard first.count == 8, second.count == 8 else { return false }
+        return zip(first, second).filter { $0 != $1 }.count <= 1
     }
 }

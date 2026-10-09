@@ -46,6 +46,17 @@ final class LayoutTextExporterTests: XCTestCase {
         XCTAssertLessThan(selected.width, 0.4 * pageSize.width)
     }
 
+    func testFragmentsOnOneSlopedOCRRowShareAHorizontalBaseline() throws {
+        let layout = PageTextLayout(sourceSize: pageSize, lines: [
+            line("左侧文字", x: 0.12, y: 0.70, width: 0.28),
+            line("右侧文字", x: 0.43, y: 0.715, width: 0.28)
+        ], editedOrLegacyText: nil)
+        let plan = LayoutTextExporter.typographyPlan(for: layout,
+                                                       in: CGRect(origin: .zero, size: pageSize))
+        XCTAssertEqual(plan.count, 2)
+        XCTAssertEqual(plan[0].baseline.y, plan[1].baseline.y, accuracy: 0.001)
+    }
+
     func testLongColumnCorrectionFitsWithoutCoveringTheNextColumn() throws {
         let layout = PageTextLayout(sourceSize: pageSize, lines: [
             line("A much longer corrected line still keeps its complete contents", x: 0.10, y: 0.75, width: 0.36),

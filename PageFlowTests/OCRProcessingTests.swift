@@ -186,6 +186,17 @@ final class PageDuplicateDetectorTests: XCTestCase {
         XCTAssertTrue(PageDuplicateDetector.isDuplicate(analysis(typo), of: analysis(text)))
     }
 
+    func testRecentDuplicateRequiresTheSameOpeningAndSupportingEvidence() {
+        let text = "第一章开始阅读这里的内容，后面还有足够长的正文用于确认。" +
+            String(repeating: "扫描页面应保留完整的阅读顺序和文字内容。", count: 3)
+        XCTAssertEqual(PageDuplicateDetector.openingPrefix(in: text), "第一章开始阅读这")
+        XCTAssertTrue(PageDuplicateDetector.isRecentDuplicate(analysis(text), of: analysis(text)))
+
+        let differentBody = "第一章开始阅读这里的内容，后面是另一页完全不同的正文。" +
+            String(repeating: "下一页继续介绍不同的章节和新的段落。", count: 3)
+        XCTAssertFalse(PageDuplicateDetector.isRecentDuplicate(analysis(differentBody), of: analysis(text)))
+    }
+
     func testMissingLayoutAndMissingFingerprintRemainAmbiguous() {
         let text = opening + String(repeating: "这是用于确认完整正文相似程度的句子。", count: 8)
         XCTAssertFalse(PageDuplicateDetector.isDuplicate(analysis(text, end: nil),

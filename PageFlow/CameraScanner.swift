@@ -463,6 +463,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
     private var activeToken: UUID?
     private var lastAnalyzedTime = -Double.infinity
     private var lastTextCheckTime = -Double.infinity
+    private var lastLiveTextCheckTime = -Double.infinity
+    private var lastLiveOpening: String?
     private var textFallbackUntil = -Double.infinity
     private var missingRectangleFrames = 0
     private var lastOutcome: AutoCaptureGate.Outcome?
@@ -490,6 +492,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 applyPendingFrameOrientation()
                 lastAnalyzedTime = -.infinity
                 lastTextCheckTime = -.infinity
+                lastLiveTextCheckTime = -.infinity
+                lastLiveOpening = nil
                 textFallbackUntil = -.infinity
                 missingRectangleFrames = 0
                 lastOutcome = nil
@@ -523,6 +527,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             applyPendingFrameOrientation()
             lastAnalyzedTime = -.infinity
             lastTextCheckTime = -.infinity
+            lastLiveTextCheckTime = -.infinity
+            lastLiveOpening = nil
             textFallbackUntil = -.infinity
             missingRectangleFrames = 0
             lastOutcome = nil
@@ -541,6 +547,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 gate.pause()
                 captureRegion = nil
                 lastDetectedFrame = nil
+                lastLiveOpening = nil
                 lastOutcome = nil
                 emit(.outline(nil, frameOrientation))
             }
@@ -565,6 +572,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             captureRegion = nil
             lastDetectedFrame = nil
             lastTextCheckTime = -.infinity
+            lastLiveTextCheckTime = -.infinity
+            lastLiveOpening = nil
             textFallbackUntil = -.infinity
             missingRectangleFrames = 0
             lastOutcome = nil
@@ -591,6 +600,8 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         captureRegion = nil
         lastDetectedFrame = nil
         lastTextCheckTime = -.infinity
+        lastLiveTextCheckTime = -.infinity
+        lastLiveOpening = nil
         textFallbackUntil = -.infinity
         missingRectangleFrames = 0
         lastOutcome = nil
@@ -607,7 +618,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 return
             }
             guard gate.beginManualCapture(at: ProcessInfo.processInfo.systemUptime) else {
-                emit(.status("请稍候，每次扫描后至少间隔 1 秒"))
+                emit(.status("请稍候，每次扫描后至少间隔 1.5 秒"))
                 return
             }
             emit(.status("正在扫描"))
@@ -795,6 +806,12 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         }
         if detectedBoundary { lastDetectedFrame = frame }
         frame?.cameraIsFocusing = cameraDevice?.isAdjustingFocus ?? false
+
+        if frame != nil && timestamp - lastLiveTextCheckTime >= 0.35 {
+            lastLiveTextCheckTime = timestamp
+            lastLiveOpening = liveTextOpening(pixelBuffer: pixelBuffer, orientation: orientation)
+        }
+        frame?.textOpening = lastLiveOpening
 
         captureRegion = frame.map { ScannerCaptureRegion(corners: $0.corners, videoAspect: orientedAspect, timestamp: timestamp) }
         emit(.outline(lockedCaptureRegion?.corners ?? frame?.corners, orientation))
@@ -1035,6 +1052,26 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             }
             return UInt8(total / 9)
         }
+    }
+
+    private func liveTextOpening(pixelBuffer: CVPixelBuffer,
+                                 orientation: ScannerFrameOrientation) -> String? {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.usesLanguageCorrection = false
+        request.minimumTextHeight = 0.014
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer,
+                                            orientation: orientation.visionOrientation,
+                                            options: [:])
+        guard (try? handler.perform([request])) != nil else { return nil }
+        let observations = (request.results ?? []).sorted {
+            if abs($0.boundingBox.maxY - $1.boundingBox.maxY) > 0.025 {
+                return $0.boundingBox.maxY > $1.boundingBox.maxY
+            }
+            return $0.boundingBox.minX < $1.boundingBox.minX
+        }
+        let text = observations.prefix(12).compactMap { $0.topCandidates(1).first?.string }.joined()
+        return text.isEmpty ? nil : text
     }
 }
 

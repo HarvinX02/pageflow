@@ -101,20 +101,61 @@ enum PageImageProcessor {
                                       bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
         context.draw(bitmap, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        var brightness = [Double](repeating: 0, count: width)
-        for x in 0..<width {
-            for y in 20..<108 { brightness[x] += Double(bytes[y * context.bytesPerRow + x]) / 88 }
+        let samples = (0..<height).flatMap { y in
+            (0..<width).map { x in bytes[y * context.bytesPerRow + x] }
         }
-        func smooth(_ x: Int) -> Double {
-            ((x - 2)...(x + 2)).reduce(0.0) { $0 + brightness[$1] } / 5
+        guard let fraction = gutterFraction(samples, width: width, height: height) else { return nil }
+        return max(1, min(bitmap.width - 1, Int(fraction * CGFloat(bitmap.width))))
+    }
+
+    static func gutterFraction(_ samples: [UInt8], width: Int, height: Int) -> CGFloat? {
+        guard width > 32, height > 32, samples.count == width * height else { return nil }
+        let firstRow = max(8, height / 8)
+        let lastRow = min(height - 8, height * 7 / 8)
+        let firstColumn = max(8, width * 28 / 100)
+        let lastColumn = min(width - 8, width * 72 / 100)
+        guard firstColumn <= lastColumn, firstRow < lastRow else { return nil }
+
+        func value(_ x: Int, _ y: Int) -> Double {
+            Double(samples[y * width + x])
         }
+        func average(_ x: Int, _ y: Int, radius: Int) -> Double {
+            var total = 0.0
+            var count = 0
+            for offset in -radius...radius {
+                let column = x + offset
+                guard column >= 0, column < width else { continue }
+                total += value(column, y)
+                count += 1
+            }
+            return total / Double(max(1, count))
+        }
+
         var winner: Int?
-        var bestScore = 12.0
-        for x in 104...152 {
-            let shoulders = (smooth(x - 16) + smooth(x + 16)) / 2
-            let score = shoulders - smooth(x) - Double(abs(x - 128)) * 0.20
-            if score > bestScore { bestScore = score; winner = x }
+        var bestScore = 0.0
+        let center = Double(width) / 2
+        for x in firstColumn...lastColumn {
+            var strongRows = 0
+            var moderateRows = 0
+            var score = 0.0
+            for y in firstRow..<lastRow {
+                let shoulders = (average(x - 14, y, radius: 2) + average(x + 14, y, radius: 2)) / 2
+                let difference = shoulders - average(x, y, radius: 1)
+                if difference > 10 { strongRows += 1 }
+                if difference > 4 { moderateRows += 1 }
+                score += max(0, difference)
+            }
+            let rowCount = lastRow - firstRow
+            guard strongRows >= Int(Double(rowCount) * 0.34),
+                  moderateRows >= Int(Double(rowCount) * 0.58) else { continue }
+            let continuityBonus = Double(strongRows) * 3.0 + Double(moderateRows)
+            let centerPenalty = abs(Double(x) - center) * 0.04
+            let candidateScore = score + continuityBonus - centerPenalty
+            if candidateScore > bestScore {
+                bestScore = candidateScore
+                winner = x
+            }
         }
-        return winner.map { max(1, min(bitmap.width - 1, Int(Double($0) / 256 * Double(bitmap.width)))) }
+        return winner.map { (CGFloat($0) + 0.5) / CGFloat(width) }
     }
 }

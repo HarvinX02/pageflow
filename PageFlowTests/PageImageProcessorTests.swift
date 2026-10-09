@@ -90,6 +90,31 @@ final class PageImageProcessorTests: XCTestCase {
         XCTAssertNil(ScannerCropGeometry.bindingFraction(pixels))
     }
 
+    func testSpreadGutterRequiresAContinuousDarkBand() {
+        let width = 256
+        let height = 128
+        var pixels = [UInt8](repeating: 228, count: width * height)
+        for y in 16..<112 {
+            for x in 126...130 { pixels[y * width + x] = 82 }
+        }
+        for y in stride(from: 16, to: 112, by: 7) {
+            pixels[y * width + 58] = 30
+            pixels[y * width + 196] = 30
+        }
+        let fraction = PageImageProcessor.gutterFraction(pixels, width: width, height: height)
+        XCTAssertEqual(fraction ?? -1, 128.5 / 256, accuracy: 0.02)
+    }
+
+    func testSpreadGutterIgnoresScatteredText() {
+        let width = 256
+        let height = 128
+        var pixels = [UInt8](repeating: 228, count: width * height)
+        for y in stride(from: 16, to: 112, by: 5) {
+            for x in 116...120 { pixels[y * width + x] = 30 }
+        }
+        XCTAssertNil(PageImageProcessor.gutterFraction(pixels, width: width, height: height))
+    }
+
     func testSinglePageStorageDoesNotChooseAnotherOuterCrop() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

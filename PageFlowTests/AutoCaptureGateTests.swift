@@ -36,12 +36,12 @@ final class AutoCaptureGateTests: XCTestCase {
         XCTAssertEqual(gate.observe(frame(1.0, fingerprint: first), autoEnabled: true), .waitingForTurn)
 
         XCTAssertEqual(gate.observe(frame(1.2, fingerprint: second), autoEnabled: true), .coolingDown)
-        XCTAssertEqual(gate.observe(frame(1.35, fingerprint: second), autoEnabled: true), .holdStill)
-        XCTAssertEqual(gate.observe(frame(1.5, fingerprint: second), autoEnabled: true), .holdStill)
-        XCTAssertEqual(gate.observe(frame(1.7, fingerprint: second), autoEnabled: true), .captureNow)
+        XCTAssertEqual(gate.observe(frame(1.6, fingerprint: second), autoEnabled: true), .coolingDown)
+        XCTAssertEqual(gate.observe(frame(1.79, fingerprint: second), autoEnabled: true), .coolingDown)
+        XCTAssertEqual(gate.observe(frame(1.85, fingerprint: second), autoEnabled: true), .captureNow)
     }
 
-    func testOneSecondIntervalStartsAtCompletedPhotoAndResumesWithoutToggling() {
+    func testCaptureIntervalStartsAtCompletedPhotoAndResumesWithoutToggling() {
         var gate = AutoCaptureGate()
         let first = fingerprint(divisor: 7)
         let second = fingerprint(divisor: 11)
@@ -51,9 +51,9 @@ final class AutoCaptureGateTests: XCTestCase {
         gate.finishCapture(success: true, at: 12)
         XCTAssertEqual(gate.observe(frame(12.1, fingerprint: second), autoEnabled: true), .coolingDown)
         XCTAssertEqual(gate.observe(frame(12.5, fingerprint: second), autoEnabled: true), .coolingDown)
-        XCTAssertEqual(gate.observe(frame(12.999, fingerprint: second), autoEnabled: true), .coolingDown)
-        XCTAssertFalse(gate.beginManualCapture(at: 12.999))
-        XCTAssertEqual(gate.observe(frame(13, fingerprint: second), autoEnabled: true), .captureNow)
+        XCTAssertEqual(gate.observe(frame(13.499, fingerprint: second), autoEnabled: true), .coolingDown)
+        XCTAssertFalse(gate.beginManualCapture(at: 13.499))
+        XCTAssertEqual(gate.observe(frame(13.5, fingerprint: second), autoEnabled: true), .captureNow)
     }
 
     func testPauseAndModeResetCannotBypassCaptureInterval() {
@@ -63,8 +63,8 @@ final class AutoCaptureGateTests: XCTestCase {
         gate.pause()
         XCTAssertFalse(gate.beginManualCapture(at: 5.8))
         gate.reset()
-        XCTAssertFalse(gate.beginManualCapture(at: 6.19))
-        XCTAssertTrue(gate.beginManualCapture(at: 6.21))
+        XCTAssertFalse(gate.beginManualCapture(at: 6.69))
+        XCTAssertTrue(gate.beginManualCapture(at: 6.71))
     }
 
     func testFailedCaptureDoesNotCreateSuccessfulPhotoInterval() {
@@ -95,6 +95,23 @@ final class AutoCaptureGateTests: XCTestCase {
         gate.finishCapture(success: true, at: 0)
 
         XCTAssertEqual(gate.observe(frame(0.6, fingerprint: image), autoEnabled: true), .waitingForTurn)
+    }
+
+    func testMatchingOpeningAndFingerprintBlocksTheNextDuplicateCapture() {
+        var gate = AutoCaptureGate()
+        let first = fingerprint(divisor: 7)
+        let opening = "这是同一页的起始文字"
+
+        _ = gate.observe(.init(timestamp: 0, corners: page, fingerprint: first, textOpening: opening),
+                         autoEnabled: true)
+        _ = gate.observe(.init(timestamp: 0.1, corners: page, fingerprint: first, textOpening: opening),
+                         autoEnabled: true)
+        XCTAssertEqual(gate.observe(.init(timestamp: 0.3, corners: page, fingerprint: first,
+                                         textOpening: opening), autoEnabled: true), .captureNow)
+        gate.finishCapture(success: true, at: 0.3)
+
+        XCTAssertEqual(gate.observe(.init(timestamp: 1.85, corners: page, fingerprint: first,
+                                         textOpening: opening), autoEnabled: true), .waitingForTurn)
     }
 
     func testBriefDetectionLossAndSmallJitterDoNotDelayFirstPage() {
@@ -164,7 +181,7 @@ final class AutoCaptureGateTests: XCTestCase {
         XCTAssertEqual(gate.observe(frame(0.8, fingerprint: similar), autoEnabled: true), .coolingDown)
         XCTAssertEqual(gate.observe(frame(1.0, fingerprint: similar), autoEnabled: true), .coolingDown)
         XCTAssertEqual(gate.observe(frame(1.29, fingerprint: similar), autoEnabled: true), .coolingDown)
-        XCTAssertEqual(gate.observe(frame(1.31, fingerprint: similar), autoEnabled: true), .captureNow)
+        XCTAssertEqual(gate.observe(frame(1.8, fingerprint: similar), autoEnabled: true), .captureNow)
     }
 
     func testWeakChangeWithoutTurnDoesNotCaptureAndUniformExposureAfterLossDoesNotCapture() {
@@ -241,11 +258,13 @@ final class AutoCaptureGateTests: XCTestCase {
         XCTAssertEqual(gate.observe(frame(0.3, fingerprint: first), autoEnabled: true), .captureNow)
         gate.finishCapture(success: true, at: 0.3)
         let shifted = page.map { CGPoint(x: $0.x + 0.001, y: $0.y) }
-        for time in [1.4, 1.55, 1.7, 1.85] {
+        for time in [1.4, 1.55, 1.7] {
             XCTAssertEqual(gate.observe(frame(time, fingerprint: second, corners: shifted),
                                         autoEnabled: true), .waitingForTurn)
         }
-        XCTAssertEqual(gate.observe(frame(2.05, fingerprint: second, corners: shifted),
+        XCTAssertEqual(gate.observe(frame(1.85, fingerprint: second, corners: shifted),
+                                    autoEnabled: true), .holdStill)
+        XCTAssertEqual(gate.observe(frame(2.35, fingerprint: second, corners: shifted),
                                     autoEnabled: true), .captureNow)
     }
 
@@ -279,10 +298,10 @@ final class AutoCaptureGateTests: XCTestCase {
         gate.finishCapture(success: true, at: 0.3)
         _ = gate.observe(nil, autoEnabled: true)
         _ = gate.observe(nil, autoEnabled: true)
-        for time in [0.8, 1.0, 1.29] {
+        for time in [0.8, 1.2, 1.79] {
             XCTAssertEqual(gate.observe(frame(time, fingerprint: second), autoEnabled: true), .coolingDown)
         }
-        XCTAssertEqual(gate.observe(frame(1.31, fingerprint: second), autoEnabled: true), .captureNow)
+        XCTAssertEqual(gate.observe(frame(1.8, fingerprint: second), autoEnabled: true), .captureNow)
     }
 
     func testLargeGlobalContrastChangeDoesNotMasqueradeAsPhysicalPageTurn() {

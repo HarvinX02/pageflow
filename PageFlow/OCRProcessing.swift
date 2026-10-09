@@ -669,6 +669,27 @@ enum MarginalTextDetector {
 }
 
 enum PageDuplicateDetector {
+    static func openingPrefix(in text: String, count: Int = 8) -> String {
+        String(normalized(text).prefix(max(0, count)))
+    }
+
+    static func isRecentDuplicate(_ current: OCRPageAnalysis, of previous: OCRPageAnalysis) -> Bool {
+        let currentText = normalized(current.text)
+        let previousText = normalized(previous.text)
+        let currentOpening = openingPrefix(in: current.text)
+        let previousOpening = openingPrefix(in: previous.text)
+        guard currentOpening.count == 8, previousOpening.count == 8,
+              similarity(currentOpening, previousOpening) >= 0.75,
+              numericTokens(in: current.text) == numericTokens(in: previous.text) else { return false }
+        guard min(currentText.count, previousText.count) >= 24 else { return false }
+        let lengthRatio = Double(min(currentText.count, previousText.count)) /
+            Double(max(1, max(currentText.count, previousText.count)))
+        let sameText = lengthRatio >= 0.55 && similarity(currentText, previousText) >= 0.80
+        let sameVisual = lengthRatio >= 0.85 && similarity(currentText, previousText) >= 0.60 &&
+            visualMatch(current.visualFingerprint, previous.visualFingerprint)
+        return sameText || sameVisual
+    }
+
     static func isDuplicate(_ current: OCRPageAnalysis, of previous: OCRPageAnalysis) -> Bool {
         let currentText = normalized(current.text)
         let previousText = normalized(previous.text)
