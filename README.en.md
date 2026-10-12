@@ -9,11 +9,11 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
 
-## October 12, 2026 fix: visual fallback for symbol-only pages (CI pending)
+## October 12, 2026 fix: visual fallback for symbol-only pages (build 28 verified)
 
 Previously, automatic capture treated a frame as having no page when Vision found neither a usable complete rectangle nor enough text regions. Pages containing only symbols, illustrations, or patterns could therefore produce zero scans. This iteration adds `ScannerVisualPageDetector`: when rectangle detection fails or yields no usable candidate, and text detection provides no page evidence, it checks a low-resolution grayscale grid for local edges, contrast, and printed coverage; qualifying content uses a slightly inset full-frame region and enters the existing stability gate. Real rectangles remain preferred, and a flat background does not trigger from brightness alone.
 
-The fallback preserves the original image and existing perspective/spread processing and does not depend on OCR, so an image with empty OCR can still be saved. Regression tests cover a content-only symbol page and rejection of a flat background. The code is ready to push; a new GitHub Actions build and TestFlight result remain pending for this iteration.
+The fallback preserves the original image and existing perspective/spread processing and does not depend on OCR, so an image with empty OCR can still be saved. Regression tests cover a content-only symbol page, a flat background, and a smooth lighting gradient. Commit `2c913e7` passed [GitHub Actions build 28](https://github.com/HarvinX02/pageflow-ios/actions/runs/38196159915) with 125 tests, Release archiving, signed App Store IPA export, and TestFlight upload. Real symbol and pattern pages still need iPhone verification.
 
 ## October 9, 2026 iteration: duplicate guards, spread splitting, and PDF layout
 
@@ -29,11 +29,11 @@ This iteration addresses three physical-device reports and was validated by [Git
 
 This iteration applies the approved visual sample to the landscape scanner UI. For physical clockwise `+90°` (`landscapeLeft`), the toolbar is a horizontal row at the top, Start/Pause is centered at the bottom, and the scan status is centered on the right. For physical counterclockwise `-90°` (`landscapeRight`), Start/Pause moves to the top with extra Dynamic Island clearance, the toolbar moves to the bottom, and the scan status is centered on the left. Toolbar icons, the Start/Pause icon, and the complete scan-status pill (background, icon, and text) rotate by the corresponding `+90°` or `-90°`. The camera preview remains aspect-fill with transparent overlays, and there is no `180°` landscape branch.
 
-Based on device feedback, this change swapped the clockwise/counterclockwise mapping while retaining the direction-angle regression test. Its build 25 validation remains below as historical context; build 27 is the current release.
+Based on device feedback, this change swapped the clockwise/counterclockwise mapping while retaining the direction-angle regression test. Its build 25 validation remains below as historical context; build 28 is the current release.
 
-## Latest validated version: 0.1.0 (27)
+## Latest validated version: 0.1.0 (28)
 
-Commit `c0960e0` passed [GitHub Actions build 27](https://github.com/HarvinX02/pageflow-ios/actions/runs/37890531333): all 122 tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload succeeded. Build `0.1.0 (27)` is uploaded and can be updated in TestFlight after Apple finishes processing. Builds 25 and earlier are historical orientation baselines.
+Commit `2c913e7` passed [GitHub Actions build 28](https://github.com/HarvinX02/pageflow-ios/actions/runs/38196159915): all 125 tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload succeeded. Build `0.1.0 (28)` is uploaded and can be updated in TestFlight after Apple finishes processing. Build 27 and earlier are historical baselines.
 
 Tests cover live opening-text duplicate prevention, the 1.5-second capture interval, cross-frame turn stabilization, continuous dark-band gutters, odd-width spread splitting, OCR baseline row grouping, PDF glyph proportions and column boundaries, plus originals, crops, correction, imports, backups and recovery. The bilingual PDF sample was visually checked. Real-iPhone landscape framing, capture latency, difficult lighting, thick-book gutters, misses/duplicates and OCR accuracy still need physical-device measurements. Algorithm thresholds are not measured capture speed.
 
@@ -45,7 +45,7 @@ Build `21` records the window-size regression; build `22` passed GitHub Actions 
 
 ## Current fixes: recognition, stable capture, orientation, visibility, and typography
 
-**Status: build 27 passed and was uploaded to TestFlight.** Continuous page turns, the `1.5`-second interval after successful capture, green-outline crops, retained originals, recycle-bin protection, and text PDF/TXT page order remain in place. The new duplicate, gutter-splitting, and PDF-row fixes still need physical-device checking.
+**Status: build 28 passed and was uploaded to TestFlight.** Continuous page turns, the `1.5`-second interval after successful capture, green-outline crops, retained originals, recycle-bin protection, and text PDF/TXT page order remain in place. The new symbol-page fallback, duplicate, gutter-splitting, and PDF-row fixes still need physical-device checking.
 
 | User problem | Implementation and principle | Limits |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ live video frame
 ```
 
 - **Page outline**: `VNDetectRectanglesRequest` looks for four page corners. Single-page candidates use view-center and reliable-gutter evidence; spread mode evaluates several candidates for adjacent, similar-sized pages.
-- **Text fallback**: when rectangles repeatedly fail, `VNDetectTextRectanglesRequest` runs no more often than every 0.9 seconds. It detects geometry without recognizing characters or depending on Chinese support in fast OCR. Sufficient text coverage provides a frame candidate; single-page mode still checks the gutter.
+- **Text and visual fallback**: when rectangles repeatedly fail or produce no usable candidate, `VNDetectTextRectanglesRequest` runs no more often than every 0.9 seconds. It detects geometry without recognizing characters or depending on Chinese support in fast OCR. If text also provides no page evidence, `ScannerVisualPageDetector` checks local edges, contrast, and printed coverage in a 24×32 grayscale grid. Sufficient evidence provides a frame candidate; single-page mode still checks the gutter.
 - **Stability gate**: [AutoCaptureGate.swift](PageFlow/AutoCaptureGate.swift) compares corner movement and a low-resolution grayscale fingerprint. The first page needs about `0.28` seconds of stability; a later page needs about `0.48` seconds before a photo request. If the turn was missed between analyzed frames, structural change must persist for about `0.90` seconds and four stable frames.
 - **Duplicate prevention**: after capture, the state machine stores the page fingerprint and waits for a turn. Matching content is not captured again; only substantially different content starts a new stability window.
 - **Start and Pause**: Start enables continuous automatic capture. Pause disables only automatic capture. A successful scan never pauses the app by itself.
@@ -261,7 +261,7 @@ GitHub Actions validates Swift compilation, simulator tests, and release configu
 
 This iteration also checks uninterrupted page turns; the 1.5-second interval for automatic/manual capture; matching eight-character openings and fingerprints blocking same-page recapture; cross-frame turns requiring sustained structure change; changed amounts not excluded as duplicates; isolated footers versus multiline footnotes; continuous dark-band gutters versus scattered text; baseline fragments staying in one PDF row; subset restore order after restarting; image output despite OCR failure; and bounded multi-segment stitching. Tests use authored text and synthetic images, not personal book photos from the user. The workflow retains `PageFlow-test-diagnostics` logs and xcresult for 14 days to support troubleshooting from Windows.
 
-This iteration adds checks for gravity hysteresis/manual orientation, sampling under tiny shifts, short outline loss, regional mapping and missing-row deduplication, numeric disagreements, stable body size, heading levels, baseline row grouping, actual PDF glyph proportions, continuous gutters, and column boundaries. All 122 tests passed in build 27. The synthetic bilingual `PageFlow-Typography-Review.pdf` and PNG are XCTest attachments; body text, headings and columns were visually checked, and examples are saved under `docs/examples/`. Camera alignment, sustained speed, real gutters, and real-page OCR error rates still need device validation.
+This iteration adds checks for gravity hysteresis/manual orientation, sampling under tiny shifts, short outline loss, regional mapping and missing-row deduplication, numeric disagreements, symbol-only visual fallback, stable body size, heading levels, baseline row grouping, actual PDF glyph proportions, continuous gutters, and column boundaries. All 125 tests passed in build 28. The synthetic bilingual `PageFlow-Typography-Review.pdf` and PNG are XCTest attachments; body text, headings and columns were visually checked, and examples are saved under `docs/examples/`. Camera alignment, sustained speed, real gutters, symbol-page capture, and real-page OCR error rates still need device validation.
 
 ## Documentation rule for every iteration
 
