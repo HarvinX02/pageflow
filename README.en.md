@@ -9,6 +9,12 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
 
+## October 12, 2026 fix: visual fallback for symbol-only pages (CI pending)
+
+Previously, automatic capture treated a frame as having no page when Vision found neither a usable complete rectangle nor enough text regions. Pages containing only symbols, illustrations, or patterns could therefore produce zero scans. This iteration adds `ScannerVisualPageDetector`: when rectangle detection fails or yields no usable candidate, and text detection provides no page evidence, it checks a low-resolution grayscale grid for local edges, contrast, and printed coverage; qualifying content uses a slightly inset full-frame region and enters the existing stability gate. Real rectangles remain preferred, and a flat background does not trigger from brightness alone.
+
+The fallback preserves the original image and existing perspective/spread processing and does not depend on OCR, so an image with empty OCR can still be saved. Regression tests cover a content-only symbol page and rejection of a flat background. The code is ready to push; a new GitHub Actions build and TestFlight result remain pending for this iteration.
+
 ## October 9, 2026 iteration: duplicate guards, spread splitting, and PDF layout
 
 This iteration addresses three physical-device reports and was validated by [GitHub Actions build 27](https://github.com/HarvinX02/pageflow-ios/actions/runs/37890531333). Commit `c0960e0` produced version `0.1.0 (27)`. All 122 tests, Release archiving, signed IPA export, and TestFlight upload succeeded. Continuous page-turn speed, difficult gutters, and OCR accuracy still require a real iPhone.

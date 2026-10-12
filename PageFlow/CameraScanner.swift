@@ -169,6 +169,57 @@ enum ScannerPageFingerprint {
     }
 }
 
+enum ScannerVisualPageDetector {
+    static func hasStructuredContent(_ samples: [UInt8], width: Int = 24, height: Int = 32) -> Bool {
+        guard width >= 6, height >= 8, samples.count == width * height else { return false }
+        let firstColumn = max(1, width / 10)
+        let lastColumn = min(width - 2, width * 9 / 10)
+        let firstRow = max(1, height / 10)
+        let lastRow = min(height - 2, height * 9 / 10)
+        guard firstColumn < lastColumn, firstRow < lastRow else { return false }
+
+        var values: [Double] = []
+        values.reserveCapacity((lastColumn - firstColumn + 1) * (lastRow - firstRow + 1))
+        for row in firstRow...lastRow {
+            for column in firstColumn...lastColumn {
+                values.append(Double(samples[row * width + column]))
+            }
+        }
+        let mean = values.reduce(0, +) / Double(values.count)
+        let variance = values.reduce(0) { total, value in
+            let difference = value - mean
+            return total + difference * difference
+        } / Double(values.count)
+        let contrast = variance.squareRoot()
+
+        var transitions = 0
+        var comparisons = 0
+        var darkCells = 0
+        for row in firstRow...lastRow {
+            for column in firstColumn...lastColumn {
+                let value = Double(samples[row * width + column])
+                if value < mean - 14 { darkCells += 1 }
+                if column < lastColumn {
+                    comparisons += 1
+                    if abs(value - Double(samples[row * width + column + 1])) >= 12 {
+                        transitions += 1
+                    }
+                }
+                if row < lastRow {
+                    comparisons += 1
+                    if abs(value - Double(samples[(row + 1) * width + column])) >= 12 {
+                        transitions += 1
+                    }
+                }
+            }
+        }
+        let transitionRatio = Double(transitions) / Double(max(1, comparisons))
+        let darkRatio = Double(darkCells) / Double(values.count)
+        return (contrast >= 8 && transitionRatio >= 0.015 && darkRatio >= 0.005) ||
+            (contrast >= 15 && transitionRatio >= 0.01)
+    }
+}
+
 /// Original JPEG bytes retain their EXIF orientation. The image and corners describe the
 /// complete, metadata-upright photo; OCR never rotates this source/crop coordinate system.
 public struct ScanCapturePayload: @unchecked Sendable {
@@ -834,7 +885,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 case .unchangedPage: message = autoEnabled ? "与上一页相同，请翻页；重复扫描可点补扫" : "扫描已暂停"
                 case .disabled: message = "扫描已暂停，点击开始扫描"
                 case .capturing: message = "正在扫描"
-                case .coolingDown: message = "已扫描，1 秒间隔中，继续翻页"
+                case .coolingDown: message = "已扫描，1.5 秒间隔中，继续翻页"
                 }
             }
             emit(.status(message))
@@ -947,10 +998,26 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         pixelBuffer: CVPixelBuffer,
         orientation: ScannerFrameOrientation
     ) -> (corners: [CGPoint], shouldCrop: Bool, confirmedSpread: Bool)? {
-        guard !rectangles.isEmpty else { return nil }
         func corners(_ rectangle: VNRectangleObservation) -> [CGPoint] {
             [rectangle.topLeft, rectangle.topRight,
              rectangle.bottomRight, rectangle.bottomLeft]
+        }
+        let fullFrame = [
+            CGPoint(x: 0.04, y: 0.96), CGPoint(x: 0.96, y: 0.96),
+            CGPoint(x: 0.96, y: 0.04), CGPoint(x: 0.04, y: 0.04)
+        ]
+        func visualFallback() -> ([CGPoint], Bool, Bool)? {
+            guard let fingerprint = pageFingerprint(pixelBuffer: pixelBuffer,
+                                                     corners: fullFrame,
+                                                     orientation: orientation),
+                  ScannerVisualPageDetector.hasStructuredContent(fingerprint) else {
+                return nil
+            }
+            return (fullFrame, false, false)
+        }
+        guard !rectangles.isEmpty else {
+            detectionHint = "未找到书页边界，正在寻找图案或符号页面"
+            return visualFallback()
         }
         guard scansSpread else {
             let center = CGPoint(x: 0.5, y: 0.5)
@@ -972,10 +1039,10 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                     return (region, true, false)
                 }
                 detectionHint = "书脊位于取景中心，请将中心移向要扫描的一页"
-                return nil
+                return visualFallback()
             }
             detectionHint = "已找到纸页，请将目标页移到取景中心"
-            return nil
+            return visualFallback()
         }
 
         var bestPair: (corners: [CGPoint], score: CGFloat)?
@@ -1011,9 +1078,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             return (corners(wholeSpread), true, true)
         }
 
-        // One detected leaf is not enough evidence to crop an open book.
-        return ([CGPoint(x: 0.04, y: 0.96), CGPoint(x: 0.96, y: 0.96),
-                 CGPoint(x: 0.96, y: 0.04), CGPoint(x: 0.04, y: 0.04)], false, false)
+        return (fullFrame, false, false)
     }
 
     private func pageFingerprint(

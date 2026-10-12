@@ -23,6 +23,32 @@ final class PageImageProcessorTests: XCTestCase {
         XCTAssertEqual(ScannerOrientationMode.automatic.resolved(automatic: .landscapeRight), .landscapeRight)
     }
 
+    func testVisualPageDetectorAcceptsAContentOnlySymbolPage() {
+        let width = 24
+        let height = 32
+        var samples = [UInt8](repeating: 230, count: width * height)
+        for row in 8..<24 {
+            for column in 7..<17 where row == 8 || row == 23 || column == 7 || column == 16 {
+                samples[row * width + column] = 28
+            }
+        }
+        XCTAssertTrue(ScannerVisualPageDetector.hasStructuredContent(samples, width: width, height: height))
+    }
+
+    func testVisualPageDetectorRejectsFlatBackground() {
+        let samples = [UInt8](repeating: 230, count: 24 * 32)
+        XCTAssertFalse(ScannerVisualPageDetector.hasStructuredContent(samples))
+    }
+
+    func testVisualPageDetectorRejectsSmoothLightingGradient() {
+        let width = 24
+        let height = 32
+        let samples = (0..<height).flatMap { row in
+            (0..<width).map { _ in UInt8(90 + row * 4) }
+        }
+        XCTAssertFalse(ScannerVisualPageDetector.hasStructuredContent(samples, width: width, height: height))
+    }
+
     func testOddWidthSpreadKeepsEveryColumnInOrder() {
         let regions = PageImageProcessor.splitRegions(width: 101, height: 200, gutter: 49)
         XCTAssertEqual(regions.count, 2)

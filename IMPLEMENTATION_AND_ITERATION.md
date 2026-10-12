@@ -2,6 +2,12 @@
 
 本文保留迭代历史；当前完整功能与参数以 [中文 README](README.md) / [English README](README.en.md) 为准。项目只做书页与文件扫描，暂不涉及宠物功能。Windows 用于修改代码，GitHub Actions 的 macOS 运行器负责 iOS 编译、测试和 TestFlight 上传。下面旧章节保留当时状态，不应将旧版永久删除等行为理解为当前实现。
 
+## 2026-10-12：无文字图案页视觉兜底（待 CI 验证）
+
+用户反馈只有符号、插图或图案的页面自动扫描为零。根因是相机分析在矩形检测失败后只对双页模式启用文字几何兜底；没有 OCR 文字的图案页会直接进入 `noPage`，无法等待稳定或请求拍照。
+
+本轮在 `CameraScanner.swift` 增加 `ScannerVisualPageDetector`。矩形检测失败或候选矩形不可用、文字检测也没有页面证据时，从完整取景区生成 24×32 灰度指纹，检查局部亮度转折、整体对比度和暗色覆盖比例；通过后使用 `0.04...0.96` 的安全内缩区域进入现有 `AutoCaptureGate`。真实矩形和双页候选仍优先，纯色背景不会仅凭平均亮度触发。新增 XCTest 覆盖无文字符号页通过与纯色背景拒绝；Windows 无法运行 Xcode，构建和真实图案页效果仍待 GitHub Actions 与 TestFlight 验证。
+
 ## 2026-10-09：采集防重复、双页书脊与 PDF 排版修正（构建27已验证）
 
 本轮承接横屏真机测试，修正了竖屏 PDF 同一行碎片出现倾斜/字号不一致、双页书脊切点误判，以及横屏翻页连续重复采集的问题。代码提交为 `1b76451`，随后由 `c0960e0` 修正回归测试期望；GitHub Actions [构建27](https://github.com/HarvinX02/pageflow-ios/actions/runs/37890531333) 已通过 122 项测试、Release 归档、签名 IPA 导出和 TestFlight 上传，版本为 `0.1.0 (27)`。
