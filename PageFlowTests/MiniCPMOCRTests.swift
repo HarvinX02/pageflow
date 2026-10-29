@@ -175,12 +175,18 @@ final class MiniCPMOCRTests: XCTestCase {
         let html = try CloudOCRExporter.html([CloudOCRExportPage(pageNumber: 3, result: result)], title: "Preview")
         XCTAssertTrue(html.contains("\\u003cscript"))
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 760))
-        let window = UIWindow(frame: view.frame)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = view.frame
+        window.overrideUserInterfaceStyle = .light
         let controller = UIViewController()
+        controller.view.backgroundColor = .white
         controller.view.addSubview(view)
         window.rootViewController = controller
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        defer { window.isHidden = true; previousWindow?.makeKey() }
         view.loadHTMLString(html, baseURL: nil)
         var ready = false
         for _ in 0..<160 {
@@ -196,11 +202,33 @@ final class MiniCPMOCRTests: XCTestCase {
         XCTAssertEqual(tableCount, 1)
         XCTAssertEqual(formulaCount, 1)
         XCTAssertEqual(injected, false)
-        let image = try await view.takeSnapshot(configuration: nil)
+        var image = try await view.takeSnapshot(configuration: nil)
+        for _ in 0..<30 {
+            if Self.hasVisiblePreview(image) { break }
+            try await Task.sleep(for: .milliseconds(100))
+            image = try await view.takeSnapshot(configuration: nil)
+        }
+        XCTAssertTrue(Self.hasVisiblePreview(image), "Preview must contain opaque paper and visible content")
         let attachment = XCTAttachment(image: image)
         attachment.name = "MiniCPM-table-formula-preview"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    private static func hasVisiblePreview(_ image: UIImage) -> Bool {
+        guard let image = image.cgImage else { return false }
+        var pixels = [UInt8](repeating: 0, count: 100 * 200 * 4)
+        let rendered = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: 100, height: 200,
+                bitsPerComponent: 8, bytesPerRow: 400, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 100, height: 200))
+            return true
+        }
+        guard rendered else { return false }
+        let opaque = stride(from: 0, to: pixels.count, by: 4).filter { pixels[$0 + 3] > 200 }
+        let ink = opaque.filter { pixels[$0] < 180 && pixels[$0 + 1] < 180 && pixels[$0 + 2] < 180 }
+        return opaque.count > 1000 && ink.count > 30
     }
 
     private static func body(from stream: InputStream?) -> Data? {
