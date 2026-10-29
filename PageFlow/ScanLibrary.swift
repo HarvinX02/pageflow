@@ -1404,7 +1404,7 @@ final class ScanLibrary: ObservableObject {
             while !self.cloudQueue.isEmpty {
                 let job = self.cloudQueue.removeFirst()
                 guard self.cloudTokens[job.pageID] == job.token else { continue }
-                guard self.cloudSettings.uploadAuthorized,
+                guard self.cloudSettings.uploadAuthorized, job.region == self.cloudSettings.region,
                       let page = self.documents.lazy.flatMap(\.pages).first(where: { $0.id == job.pageID }),
                       page.imageFileName == job.imageFileName else {
                     self.cloudTokens.removeValue(forKey: job.pageID)
@@ -1438,7 +1438,7 @@ final class ScanLibrary: ObservableObject {
         guard cloudTokens[job.pageID] == job.token else { return }
         cloudTokens.removeValue(forKey: job.pageID)
         cloudOCRStates.removeValue(forKey: job.pageID)
-        guard cloudSettings.uploadAuthorized,
+        guard cloudSettings.uploadAuthorized, job.region == cloudSettings.region,
               let doc = documents.firstIndex(where: { $0.pages.contains { $0.id == job.pageID } }),
               let page = documents[doc].pages.firstIndex(where: { $0.id == job.pageID }),
               documents[doc].pages[page].imageFileName == job.imageFileName else { return }

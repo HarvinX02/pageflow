@@ -76,6 +76,36 @@ final class MiniCPMOCRTests: XCTestCase {
     }
 
     @MainActor
+    func testChangingRegionRequiresNewConsentAndKeepsKeysSeparate() throws {
+        let name = "PageFlow-region-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let settings = CloudOCRSettings(defaults: defaults, keychainService: name)
+        defer {
+            try? settings.saveAPIKey("", for: .china)
+            try? settings.saveAPIKey("", for: .global)
+            defaults.removePersistentDomain(forName: name)
+        }
+        try settings.saveAPIKey("china-test-key", for: .china)
+        try settings.saveAPIKey("global-test-key", for: .global)
+        settings.authorizeUploads()
+        settings.automaticallyEnhance = true
+        settings.region = .global
+        XCTAssertFalse(settings.uploadAuthorized)
+        XCTAssertFalse(settings.automaticallyEnhance)
+        XCTAssertEqual(settings.apiKey(), "global-test-key")
+        let reloaded = CloudOCRSettings(defaults: defaults, keychainService: name)
+        XCTAssertEqual(reloaded.region, .global)
+        XCTAssertFalse(reloaded.uploadAuthorized)
+        XCTAssertFalse(reloaded.automaticallyEnhance)
+        settings.authorizeUploads()
+        settings.region = .global
+        XCTAssertTrue(settings.uploadAuthorized)
+        settings.region = .china
+        XCTAssertFalse(settings.uploadAuthorized)
+        XCTAssertEqual(settings.apiKey(), "china-test-key")
+    }
+
+    @MainActor
     func testEnhancedResultPreservesManualEditsAndSurvivesBackupRestore() async throws {
         let started = expectation(description: "request started")
         let fixture = try makeLibrary(client { _ in

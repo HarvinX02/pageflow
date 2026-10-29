@@ -20,7 +20,10 @@ enum MiniCPMRegion: String, Codable, CaseIterable, Identifiable, Sendable {
 @MainActor
 final class CloudOCRSettings: ObservableObject {
     @Published var region: MiniCPMRegion {
-        didSet { defaults.set(region.rawValue, forKey: "cloudOCR.region") }
+        didSet {
+            defaults.set(region.rawValue, forKey: "cloudOCR.region")
+            if region != oldValue { revokeUploads() }
+        }
     }
     @Published var automaticallyEnhance: Bool {
         didSet { defaults.set(automaticallyEnhance, forKey: "cloudOCR.automatic") }
