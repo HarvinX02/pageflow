@@ -11,6 +11,8 @@
 5. 从增强页面的分享菜单导出 HTML、Markdown 或 JSON。整个任务的增强导出要求每页均有结果，避免静默漏页；部分区域失败的结果有明确提示。
 6. 可选开启“新页面自动增强”，随后新采集及新导入页会在本地分析后排队。恢复旧任务或重新打开 App 不会把所有已有页面批量上传。
 
+切换站点后会撤销上传授权、关闭自动增强并取消旧队列；需重新同意后才向新站点上传。队列执行及结果写入都复核站点，防止旧站点响应混入。
+
 ## 请求与数据
 
 `MiniCPMOCR.swift` 使用 `POST /v1/document-parse`，固定模型 `MiniCPM-OCR-1.0`。输入为已校正的扫描 JPEG 的 Base64；`upright=false` 避免再次旋转已由相机/本地处理摆正的图片，`recognize_seal=true` 保留印章识别。支持站点：
@@ -52,8 +54,10 @@ Markdown 导出保留 HTML 表格与 LaTeX，JSON 保留结构与坐标，HTML �
 ## 验证范围
 
 - 浏览器：390×844、844×390 视口，文字/表格/公式显示，页面宽度约束，脚本和事件注入阻止，无远程资源请求，截图检查。
-- XCTest：请求和响应契约、权限/额度/限流、图片大小、非法坐标、默认不上传、人工编辑保护、删除后的迟到结果、索引重载、备份恢复、旧版兼容，以及 WKWebView 表格/公式预览。
-- CI：使用已有 macOS 工作流运行模拟器测试、Release 归档、签名导出及 TestFlight 上传。具体构建结果记录在 README。
+- XCTest：9 项新增测试覆盖请求和响应契约、权限/额度/限流、图片大小、非法坐标、默认不上传、切换站点重新授权和密钥隔离、人工编辑保护、删除后的迟到结果、索引重载、备份恢复、旧版兼容，以及 WKWebView 表格/公式预览。使用绑定 UIWindowScene 的窗口并检查截图纸张和文字像素，避免 DOM 存在但截图透明的假通过。
+- CI：代码 `1082a5d` 的 [构建33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346) 通过全部 134 项模拟器测试、Release 归档、签名导出及 TestFlight 上传，版本 `0.1.1 (33)`，上传日志为 `UPLOAD SUCCEEDED with no errors`。Apple 处理完成状态未在本轮确认。模拟器使用本地 ad-hoc 签名验证真实钥匙串；分发包仍采用已有 App Store 签名流程。
 - 真机待验证：个人 API Key 的站点权限，复杂中文表格/公式准确率，连续翻页时的网络积压、切后台恢复，以及真实书页耗时。单张合成图的请求耗时不代表真实扫描性能。
+
+真实 API 契约验证使用临时生成的英文文本、数字和符号图，返回 HTTP 200、1200×600 尺寸、有效块坐标与 804 token 用量。没有上传用户私人扫描页。表格与公式显示测试使用构造的结构化输出，不等于已测得真实文档的识别准确率。[iPhone 17 Pro 模拟器原生预览样张](examples/MiniCPM-Preview-iOS.png)已检查表格、分数和上标的可见渲染。
 
 来源：[实验参考](https://github.com/li-xiu-qi/XiaokeAILabs/tree/main/experiments/minicpm-ocr)、[官方项目](https://github.com/OpenBMB/MiniCPM-OCR)、[官方文档解析 API](https://platform.modelbest.cn/console/docs/api/document-parse)。

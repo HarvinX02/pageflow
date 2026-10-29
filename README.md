@@ -17,7 +17,7 @@
 
 API Key 仅保存在按站点区分的本机钥匙串；不入库、不提交 GitHub、不进入备份。上传默认关闭，关闭授权会取消本机待处理请求，不能撤回已经送达云端的数据。增强结果随任务备份/恢复；裁剪、旋转或重扫会产生新页面，旧增强结果留在回收站旧版本，迟到请求不能覆盖新页或校对文字。识别主模型目前公开标价为 0，但不承诺永久免费或无限额度，Jev 质检暂未接入。
 
-本轮开发验证：HTML 在 390×844 与 844×390 浏览器视口下通过表格/公式渲染、无页面横向溢出、恶意脚本拦截和无远程资源请求检查；新增 XCTest 覆盖请求契约、错误、默认不上传、迟到结果、人工编辑保护、备份恢复和 WKWebView 预览。iOS 编译及 TestFlight 状态将在 CI 完成后补记。详见[接入说明](docs/MINICPM_OCR_INTEGRATION.md)和[隐私说明](docs/PRIVACY.md)。
+本轮验证：HTML 在 390×844 与 844×390 浏览器视口下通过表格/公式渲染、无页面横向溢出、恶意脚本拦截和无远程资源请求检查。[GitHub Actions 构建33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346) 已通过 134 项 iOS 测试（含 9 项新增增强识别测试）、Release 归档、签名导出和 TestFlight 上传，版本为 `0.1.1 (33)`。已检查 iPhone 模拟器原生表格/公式截图；真实文档准确率和个人账号额度仍需真机验证。详见[接入说明](docs/MINICPM_OCR_INTEGRATION.md)和[隐私说明](docs/PRIVACY.md)。
 
 切换服务站点后需重新授权上传，并关闭自动增强。CI 模拟器测试使用本地 ad-hoc 签名，以验证真实钥匙串读写，不需要开发证书；分发归档仍使用已有的 App Store 签名导出流程。
 
@@ -43,13 +43,13 @@ Apple 上传接口确认 `0.1.0` 已获批并关闭新构建通道（`90186` / `
 
 本轮按确认的视觉样本调整横屏扫描界面。物理顺时针 `+90°`（`landscapeLeft`）时，工具栏改为屏幕上方横向排列，开始/暂停位于屏幕下方正中，扫描状态位于屏幕右侧中间；物理逆时针 `-90°`（`landscapeRight`）时，开始/暂停移到屏幕上方并留出灵动岛安全间距，工具栏移到屏幕下方，扫描状态位于屏幕左侧中间。工具栏图标、开始/暂停图标以及整个扫描状态提示（背景、图标和文字）都随对应方向旋转 `+90°` 或 `-90°`。横屏预览继续使用填充模式，控件只做透明叠加，不额外缩小取景画面；不存在 `180°` 横屏分支。
 
-本次根据真机反馈交换顺时针/逆时针映射，并保留方向角度回归测试。构建25的历史验证记录仍保留在下方；当前发布状态以构建28为准。
+本次根据真机反馈交换顺时针/逆时针映射，并保留方向角度回归测试。构建25的历史验证记录仍保留在下方；当前 TestFlight 发布状态以构建33为准。
 
-## 最新验证版本：0.1.0（28）
+## 最新验证版本：0.1.1（33）
 
-最新代码 `2c913e7` 已通过 [GitHub Actions 构建28](https://github.com/HarvinX02/pageflow-ios/actions/runs/38196159915)：125 项测试、Debug 编译、Release 归档、App Store 签名 IPA 导出及 TestFlight 上传均成功。构建 `0.1.0 (28)` 已上传；Apple 处理完成后可在 TestFlight 更新。构建27及之前的构建仅作为历史基线。
+代码 `1082a5d` 已通过 [GitHub Actions 构建33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346)：134 项测试、Debug 编译、Release 归档、App Store 签名 IPA 导出及 TestFlight 上传均成功，Apple 返回 `UPLOAD SUCCEEDED with no errors`。版本 `0.1.1 (33)` 已上传；Apple 处理完成后可在 TestFlight 更新。处理完成状态和正式商店审核尚未在本轮确认，构建28及更早的成功构建作为历史基线保留。
 
-自动测试覆盖实时起始文字防重、1.5 秒采集间隔、跨帧翻页稳定等待、连续暗带书脊、奇数宽双页分割、OCR 行基线归并、PDF 字形比例与栏边界，以及原图共享、裁剪、校对、导入、备份和回收恢复。已视觉检查中英文 PDF 样张。真实 iPhone 的横屏取景、翻页延迟、复杂光照、厚书书脊、漏重页与 OCR 准确率仍需实测；算法时间门槛不代表真机速度结果。
+自动测试保留实时防重、采集间隔、翻页稳定、书脊分割、PDF 排版、校对、导入与回收恢复，并新增云端 API 契约、钥匙串/站点授权、迟到结果、人工校对保护、增强备份恢复和可见 WebKit 预览。已检查中英文 PDF 及表格/公式样张。真实 iPhone 的取景、翻页延迟、复杂光照、厚书书脊、漏重页、复杂文档准确率与个人 API Key 额度仍需实测。
 
 ## 2026-10-04 迭代：横屏界面与旋转锁定回归
 
@@ -59,19 +59,19 @@ Apple 上传接口确认 `0.1.0` 已获批并关闭新构建通道（`90186` / `
 
 ## 本轮修复：识别、稳定采集、方向、视野与文字排版
 
-**当前状态：构建28已通过验证并上传 TestFlight。** 本轮保留连续翻页扫描、成功后最少 `1.5` 秒间隔、绿框裁剪、原图及回收站保护，以及纯文字 PDF/TXT 页序。新增的图案页视觉兜底、防重复、书脊分割和 PDF 排版修正仍需真实书页复测。
+**历史验证：构建28已通过验证并上传 TestFlight。** 本轮保留连续翻页扫描、成功后最少 `1.5` 秒间隔、绿框裁剪、原图及回收站保护，以及纯文字 PDF/TXT 页序。新增的图案页视觉兜底、防重复、书脊分割和 PDF 排版修正仍需真实书页复测。
 
 | 需求 | 当前实现与原理 | 边界 |
 | --- | --- | --- |
 | 文字仍有误、漏行 | 首轮整页accurate OCR后，为低置信、小字、候选分歧及文字几何提示的漏行规划最多6块真实像素裁图；放大、轻增强后局部复识别，映射回原坐标。 | 数字冲突不静默替换；新增漏行与分歧标记为需校对，不能保证零错字。 |
 | 画面稳定很久仍不拍 | 24×32指纹每格做64处区域取样，降低细笔画与轻微角点移动造成的假变化；实时 OCR 读取起始 8 字；真实框瞬时丢失最多延用220ms，并再次确认内容差异<0.035。文字兜底使用几何检测。 | 首张0.28s、后续0.48s且至少3帧；跨帧翻页需持续0.90s且至少4帧；成功后间隔1.5s。不采用超时强拍。 |
 | 锁定系统旋转后不能横扫 | CoreMotion重力方向独立于系统界面锁定，提供自动、固定竖屏、固定左/右横屏；预览、绿框、照片方向共享同一结果。 | 近乎平放或斜向时保留最近可信方向，可用手动方向；拍摄过程中冻结方向。 |
-| 竖屏下方工具栏遮挡 | 顶部工具栏右侧箭头收起/展开底部状态与操作区；收起后展开箭头移到屏幕右下角，开始/暂停固定在屏幕下方正中。 | 只改变界面显示，不暂停扫描；横向取景使用左右侧工具栏。 |
+| 竖屏下方工具栏遮挡 | 顶部工具栏右侧箭头收起/展开底部状态与操作区；收起后展开箭头移到屏幕右下角，开始/暂停固定在屏幕下方正中。 | 只改变界面显示，不暂停扫描；横屏按旋转方向使用顶部或底部工具栏。 |
 | 文字字体混乱、拉伸难读 | 整页聚类正文行高，统一系统字体与字重；正文统一字号，标题/注释保留有限层级。CoreText按自然字形、原行列位置绘制，不再逐行非等比拉伸。 | 不复制原稿的具体字体、颜色、表格线；过长校对行仍需缩小才能完整放入原栏。 |
 
 更新后可直接重新导出已有任务，应用新的字体排版；识别修复需重新识别页面。逐行校对保留原行框，全文自由编辑保留当前文字和显式换行，不用旧OCR覆盖。原排版文字PDF、扫描图片PDF、逐页图和拼接图继续作为独立选项。
 
-本轮操作：顶部 `… → 扫描方向` 可选择自动或固定横屏；竖屏顶部右侧向下箭头收起底部工具栏，收起后从右下角向上箭头恢复，开始/暂停位于屏幕下方正中；横屏左侧显示保持标准方向的图标工具栏，右侧中间提供开始/暂停；“页面 → 对照/逐行校对”检查候选和补回的行；“完成 → 预览原排版文字PDF”检查字体与栏位置后再导出。旧任务的“重新整理本任务文字”保护手工校对；确认单页重新识别会覆盖该页编辑。
+操作：顶部 `… → 扫描方向` 可选择自动或固定横屏；竖屏顶部右侧向下箭头收起底部工具栏，收起后从右下角向上箭头恢复，开始/暂停位于屏幕下方正中。顺时针横屏时工具栏在上、开始/暂停在下、状态在右；逆时针时工具栏在下、开始/暂停在上、状态在左，图标按对应方向旋转。“页面 → 对照/逐行校对”检查候选和补回的行；“完成 → 预览原排版文字PDF”检查字体与栏位置后再导出。旧任务的“重新整理本任务文字”保护手工校对；确认单页重新识别会覆盖该页编辑。
 
 ## 使用流程
 
@@ -253,6 +253,9 @@ TXT按几何行归并片段，估计等宽字符单元来保留缩进、列间�
 | [AutoCaptureGate.swift](PageFlow/AutoCaptureGate.swift) | 稳定判断、翻页检测、起始文字防重扫和连续扫描状态机。 |
 | [OCRProcessing.swift](PageFlow/OCRProcessing.swift) | 文字方向、倾斜补偿、列/行/段落排序、边缘文字及完整页面判重。 |
 | [OCRRegionRefinement.swift](PageFlow/OCRRegionRefinement.swift) | 局部裁图规划、坐标回映、带几何证据的漏行补识。 |
+| [MiniCPMOCR.swift](PageFlow/MiniCPMOCR.swift) | MiniCPM 文档解析 API、响应校验、站点授权与钥匙串密钥。 |
+| [CloudOCRViews.swift](PageFlow/CloudOCRViews.swift) | 云端设置、任务与单页增强、WKWebView 预览和分享。 |
+| [CloudOCRExporter.swift](PageFlow/CloudOCRExporter.swift) / [cloud-preview](tools/cloud-preview) | HTML、Markdown、JSON 导出，离线表格/公式渲染与浏览器测试。 |
 | [PageImageProcessor.swift](PageFlow/PageImageProcessor.swift) | 方向归一、连续暗带书脊检测、无缝双页拆分及到完整原图的逆坐标映射。 |
 | [LayoutTextExporter.swift](PageFlow/LayoutTextExporter.swift) | 基线归并、整页字体层级与自然字形、纯文字PDF坐标绘制、TXT行列页序、人工编辑兼容。 |
 | [ImageEditProcessing.swift](PageFlow/ImageEditProcessing.swift) | 原图解码、四角验证与透视编辑。 |
@@ -260,16 +263,17 @@ TXT按几何行归并片段，估计等宽字符单元来保留缩进、列间�
 | [ImportProcessing.swift](PageFlow/ImportProcessing.swift) | 有界图片解码、PDF逐页导入。 |
 | [CropEditorView.swift](PageFlow/CropEditorView.swift) | 四角拖动界面与图像质量参考。 |
 | [LibraryManagementViews.swift](PageFlow/LibraryManagementViews.swift) | 标签、文件/照片导入、任务备份与恢复界面。 |
-| [ScanLibrary.swift](PageFlow/ScanLibrary.swift) | 本地任务、保存、OCR、最近两页判重、段落、水印文字、任务和页面删除、PDF/TXT 导出。 |
+| [ScanLibrary.swift](PageFlow/ScanLibrary.swift) | 任务与本地保存、Vision OCR、云端增强队列、最近两页判重、段落、水印文字、删除恢复与导出。 |
 | [PageViews.swift](PageFlow/PageViews.swift) | 扫描任务、页面列表、批量删除、文字查看和校对。 |
 | [AutoCaptureGateTests.swift](PageFlowTests/AutoCaptureGateTests.swift) | 自动扫描、方向映射、段落、PDF、任务删除和页面删除测试。 |
 | [OCRProcessingTests.swift](PageFlowTests/OCRProcessingTests.swift) | 阅读顺序、脚注保护、数字差异判重和旋转合成页 Vision 集成测试。 |
 | [RecycleBinTests.swift](PageFlowTests/RecycleBinTests.swift) | 升级兼容、重启恢复、部分恢复顺序、写入失败回滚、永久删除和图片导出。 |
 | [PageImageProcessorTests.swift](PageFlowTests/PageImageProcessorTests.swift) | 奇数宽度无缝拆分及切点边界。 |
+| [MiniCPMOCRTests.swift](PageFlowTests/MiniCPMOCRTests.swift) | API 契约、真实钥匙串、站点授权、人工校对保护、迟到结果、备份恢复和 WebKit 可见预览。 |
 
 ## 验证与已知边界
 
-GitHub Actions 在 macOS runner 上运行 `xcodebuild test`，再执行签名、IPA 导出和 TestFlight 上传。构建28的 125 项自动化测试覆盖稳定采集、1.5 秒间隔、实时起始文字防重、无文字符号页视觉兜底、最近两页 OCR/视觉复核、暂停恢复、方向坐标映射、中文英文段落、跨页纯文字 PDF、任务删除与页面删除持久化。
+GitHub Actions 在 macOS runner 上运行 `xcodebuild test`，再执行签名、IPA 导出和 TestFlight 上传。构建33的 134 项自动化测试包含原有 125 项扫描/本地 OCR/导出回归，以及 9 项增强识别测试；模拟器使用本地 ad-hoc 签名验证真实钥匙串，分发包仍采用 App Store 签名。
 
 GitHub Actions 能验证 Swift 编译、模拟器测试和发布配置，不能代替真机验证。应在 iPhone 上用薄书、厚书、不同桌面和光线测试：页面稳定到拍摄完成的时间、漏扫、重扫、双页拆分、书脊附近文字、OCR 错字和复杂版面。
 
@@ -295,7 +299,7 @@ Windows 可以编辑、提交和推送本项目；GitHub Actions 的 macOS runne
 
 TestFlight 仅供测试，不能让普通用户在 App Store 搜索。要公开上架：在 App Store Connect 选择已处理完成的构建，完善商店名称、描述、关键词、分类、隐私政策 URL、支持 URL、截图、App 图标、年龄分级、App 隐私问卷和出口合规信息；创建 App Store 版本并选择构建，完成“App 审核信息”后点击“添加以供审核 / 提交审核”。审核通过并手动或自动发布后，用户才能在 App Store 搜索名称下载。
 
-当前商店版本号为 `0.1.0`，Bundle ID 为 `cn.juanye.pageflow`。每次对外发布新版本时应提升商店版本号，并重新提交审核；只增加 TestFlight 构建号不会自动更新公开 App Store 版本。
+Apple 上传接口确认此前获批版本为 `0.1.0`；本轮源码和 TestFlight 构建使用 `0.1.1`，Bundle ID 仍为 `cn.juanye.pageflow`。正式公开更新需在 App Store Connect 提交对应商店版本并通过审核；TestFlight 上传不会自动更新公开 App Store 版本。
 
 仓库：<https://github.com/HarvinX02/pageflow-ios>
 

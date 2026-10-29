@@ -17,7 +17,7 @@ Cloud results are stored separately from local OCR and manual corrections. The n
 
 Keys stay in a region-specific, device-only Keychain item and are excluded from Git, task storage, backups, and exports. Uploads default to off. Revoking permission cancels pending local requests but cannot retract documents already delivered to the provider. Results survive task backup/restore; late responses cannot replace deleted/recropped pages or manual text. MiniCPM-OCR 1.0 currently advertises zero pricing, without a permanent-free or unlimited-use guarantee. Jev scoring is not integrated in this iteration.
 
-Development validation: browser checks passed at 390×844 and 844×390 for table/formula rendering, viewport overflow, script sanitization, and zero remote requests. Added XCTest coverage includes request contracts, errors, consent, stale responses, manual edits, backup/restore, and WKWebView rendering. CI and TestFlight results will be recorded after completion. See the [integration notes](docs/MINICPM_OCR_INTEGRATION.md) and [privacy notes](docs/PRIVACY.md).
+Validation: browser checks passed at 390×844 and 844×390 for table/formula rendering, viewport overflow, script sanitization, and zero remote requests. [GitHub Actions build 33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346) passed 134 iOS tests, including 9 new enhancement tests, Release archiving, signed export, and TestFlight upload as `0.1.1 (33)`. Native iPhone simulator table/formula screenshots were visually checked. Real-document accuracy and personal-account quotas still require device testing. See the [integration notes](docs/MINICPM_OCR_INTEGRATION.md) and [privacy notes](docs/PRIVACY.md).
 
 Changing service regions revokes upload consent and disables automatic enhancement. Simulator tests use local ad-hoc signing to exercise real Keychain storage without a development certificate; distribution archiving retains the existing App Store signing/export flow.
 
@@ -43,13 +43,13 @@ This iteration addresses three physical-device reports and was validated by [Git
 
 This iteration applies the approved visual sample to the landscape scanner UI. For physical clockwise `+90°` (`landscapeLeft`), the toolbar is a horizontal row at the top, Start/Pause is centered at the bottom, and the scan status is centered on the right. For physical counterclockwise `-90°` (`landscapeRight`), Start/Pause moves to the top with extra Dynamic Island clearance, the toolbar moves to the bottom, and the scan status is centered on the left. Toolbar icons, the Start/Pause icon, and the complete scan-status pill (background, icon, and text) rotate by the corresponding `+90°` or `-90°`. The camera preview remains aspect-fill with transparent overlays, and there is no `180°` landscape branch.
 
-Based on device feedback, this change swapped the clockwise/counterclockwise mapping while retaining the direction-angle regression test. Its build 25 validation remains below as historical context; build 28 is the current release.
+Based on device feedback, this change swapped the clockwise/counterclockwise mapping while retaining the direction-angle regression test. Its build 25 validation remains below as historical context; build 33 is the current TestFlight upload.
 
-## Latest validated version: 0.1.0 (28)
+## Latest validated version: 0.1.1 (33)
 
-Commit `2c913e7` passed [GitHub Actions build 28](https://github.com/HarvinX02/pageflow-ios/actions/runs/38196159915): all 125 tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload succeeded. Build `0.1.0 (28)` is uploaded and can be updated in TestFlight after Apple finishes processing. Build 27 and earlier are historical baselines.
+Commit `1082a5d` passed [GitHub Actions build 33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346): all 134 tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload succeeded. Apple returned `UPLOAD SUCCEEDED with no errors` for `0.1.1 (33)`. Update in TestFlight after Apple finishes processing; completed processing and public App Store review were not confirmed in this iteration. Build 28 and earlier successful builds remain historical baselines.
 
-Tests cover live opening-text duplicate prevention, the 1.5-second capture interval, cross-frame turn stabilization, continuous dark-band gutters, odd-width spread splitting, OCR baseline row grouping, PDF glyph proportions and column boundaries, plus originals, crops, correction, imports, backups and recovery. The bilingual PDF sample was visually checked. Real-iPhone landscape framing, capture latency, difficult lighting, thick-book gutters, misses/duplicates and OCR accuracy still need physical-device measurements. Algorithm thresholds are not measured capture speed.
+Tests retain capture, duplicate, gutter, PDF, correction, import and recovery coverage, adding cloud contracts, real Keychain storage, region consent, stale responses, manual-edit protection, enhanced backup/restore and visible WebKit previews. Bilingual PDF and table/formula samples were visually checked. Real-iPhone framing, latency, lighting, gutters, misses/duplicates, complex-document accuracy and personal API-key quotas still require device measurements.
 
 ## October 4, 2026 iteration: landscape UI and rotation-lock regression
 
@@ -59,19 +59,19 @@ Build `21` records the window-size regression; build `22` passed GitHub Actions 
 
 ## Current fixes: recognition, stable capture, orientation, visibility, and typography
 
-**Status: build 28 passed and was uploaded to TestFlight.** Continuous page turns, the `1.5`-second interval after successful capture, green-outline crops, retained originals, recycle-bin protection, and text PDF/TXT page order remain in place. The new symbol-page fallback, duplicate, gutter-splitting, and PDF-row fixes still need physical-device checking.
+**Historical validation: build 28 passed and was uploaded to TestFlight.** Continuous page turns, the `1.5`-second interval after successful capture, green-outline crops, retained originals, recycle-bin protection, and text PDF/TXT page order remain in place. The new symbol-page fallback, duplicate, gutter-splitting, and PDF-row fixes still need physical-device checking.
 
 | User problem | Implementation and principle | Limits |
 | --- | --- | --- |
 | Remaining OCR errors and missing rows | After primary accurate OCR, plan up to six actual pixel crops for uncertain/small text, close alternatives, and rows suggested by independent text geometry. Enhance, reread and map back to the page. | Conflicting numbers are not silently replaced. Recovered rows and disagreements require review; zero errors are not promised. |
 | Stable scene still does not capture | Every 24×32 fingerprint cell averages 64 area samples, reducing false changes from tiny corner shifts across strokes. Live OCR reads the first eight characters; briefly missing real outlines can be reused for at most 220ms only when content difference is below 0.035. Sustained structural change can confirm a turn missed between analyzed frames. | First/later stability is 0.28s/0.48s with at least three frames; cross-frame turns need 0.90s and at least four frames; the post-capture interval is 1.5s. There is no timeout-triggered forced capture. |
 | Landscape capture under rotation lock | CoreMotion gravity works independently of interface rotation lock. Automatic, fixed portrait and fixed left/right landscape modes share orientation across preview, outline and photo. | Flat or diagonal positions retain the last reliable orientation; a manual mode is available. Orientation freezes during capture. |
-| Bottom controls obscure portrait preview | The chevron at the right of the top toolbar collapses/expands bottom status and controls; when collapsed, the expand chevron moves to the lower-right corner while Start/Pause stays centered at the bottom of the screen. | Collapsing does not pause scanning. Landscape capture uses side toolbars. |
+| Bottom controls obscure portrait preview | The chevron at the right of the top toolbar collapses/expands bottom status and controls; when collapsed, the expand chevron moves to the lower-right corner while Start/Pause stays centered at the bottom of the screen. | Collapsing does not pause scanning. Landscape uses a top or bottom toolbar according to rotation. |
 | Inconsistent and stretched text | Cluster body line heights per page, use one system font family/weight and a few size levels. CoreText draws natural glyph proportions at scanned line/column positions. | Exact source fonts, colors and table rules are not reproduced. An unusually long corrected line may need a smaller font to fit its column completely. |
 
 Re-export existing documents to apply new typography; recognition improvements require reprocessing the page. Line corrections retain their boxes, while free-form edits retain current text and explicit line breaks without restoring stale OCR. Original-layout text PDF, scan-image PDF, individual images and stitched images remain separate outputs.
 
-Open the header **… → Scan orientation** for automatic/fixed landscape; in portrait, use the top-right down chevron to hide bottom controls and the lower-right up chevron to restore them; in landscape, use the upright icon rail on the left and Start/Pause at mid-right. Review candidates and recovered rows in **Pages → Compare / Line correction**; choose **Finish → Original-layout text PDF preview** and inspect before sharing. Bulk reprocessing protects manual corrections; confirmed single-page recognition replaces that page's edits.
+Open the header **… → Scan orientation** for automatic/fixed landscape; in portrait, use the top-right down chevron to hide bottom controls and the lower-right up chevron to restore them. Clockwise landscape puts the toolbar at the top, Start/Pause at the bottom and status on the right; counterclockwise puts them at the bottom, top and left, with corresponding icon rotation. Review candidates and recovered rows in **Pages → Compare / Line correction**; choose **Finish → Original-layout text PDF preview** and inspect before sharing. Bulk reprocessing protects manual corrections; confirmed single-page recognition replaces that page's edits.
 
 ## Workflow
 
@@ -253,6 +253,9 @@ Planar perspective correction and gutter splitting remove surroundings and retai
 | [AutoCaptureGate.swift](PageFlow/AutoCaptureGate.swift) | Stability, page-turn detection, live opening-text duplicate prevention, and continuous-capture state machine. |
 | [OCRProcessing.swift](PageFlow/OCRProcessing.swift) | Text orientation, tilt compensation, block/row/paragraph order, marginal text, and complete-page duplicate checks. |
 | [OCRRegionRefinement.swift](PageFlow/OCRRegionRefinement.swift) | Real crop planning, coordinate mapping and geometry-supported missing-row recovery. |
+| [MiniCPMOCR.swift](PageFlow/MiniCPMOCR.swift) | MiniCPM document parsing, response validation, region consent and Keychain credentials. |
+| [CloudOCRViews.swift](PageFlow/CloudOCRViews.swift) | Cloud settings, document/page enhancement, WKWebView previews and sharing. |
+| [CloudOCRExporter.swift](PageFlow/CloudOCRExporter.swift) / [cloud-preview](tools/cloud-preview) | HTML, Markdown and JSON exports, offline table/formula rendering and browser tests. |
 | [PageImageProcessor.swift](PageFlow/PageImageProcessor.swift) | Orientation normalization, continuous dark-band gutter detection, gap-free splitting, and inverse mapping to complete source images. |
 | [LayoutTextExporter.swift](PageFlow/LayoutTextExporter.swift) | Baseline row grouping, page-level typography and natural glyphs, text-only PDF coordinates, TXT rows/spacing/page order, manual-edit compatibility. |
 | [ImageEditProcessing.swift](PageFlow/ImageEditProcessing.swift) | Source decoding, corner validation, perspective edits. |
@@ -260,16 +263,17 @@ Planar perspective correction and gutter splitting remove surroundings and retai
 | [ImportProcessing.swift](PageFlow/ImportProcessing.swift) | Bounded image decoding and PDF page imports. |
 | [CropEditorView.swift](PageFlow/CropEditorView.swift) | Four-corner UI and image-quality references. |
 | [LibraryManagementViews.swift](PageFlow/LibraryManagementViews.swift) | Tags, files/photos import, document backup and restore. |
-| [ScanLibrary.swift](PageFlow/ScanLibrary.swift) | Local jobs, persistence, OCR, recent-two-page duplicate review, paragraph formatting, watermark text, deletion, PDF/TXT export. |
+| [ScanLibrary.swift](PageFlow/ScanLibrary.swift) | Jobs and local persistence, Vision OCR, cloud queue, recent-two-page duplicate review, paragraphs, watermark text, deletion/recovery and exports. |
 | [PageViews.swift](PageFlow/PageViews.swift) | Scan jobs, page list, batch deletion, text review, and correction. |
 | [AutoCaptureGateTests.swift](PageFlowTests/AutoCaptureGateTests.swift) | Tests for auto capture, orientation mapping, paragraphs, PDFs, job deletion, and page deletion. |
 | [OCRProcessingTests.swift](PageFlowTests/OCRProcessingTests.swift) | Reading order, footnote protection, numeric differences, and Vision integration with a generated rotated page. |
 | [RecycleBinTests.swift](PageFlowTests/RecycleBinTests.swift) | Legacy migration, restart/subset restoration, rollback, permanent deletion, and image exports. |
 | [PageImageProcessorTests.swift](PageFlowTests/PageImageProcessorTests.swift) | Odd-width split coverage and gutter boundary handling. |
+| [MiniCPMOCRTests.swift](PageFlowTests/MiniCPMOCRTests.swift) | API contracts, real Keychain storage, region consent, manual-edit protection, stale results, backup/restore and visible WebKit previews. |
 
 ## Validation and current limits
 
-GitHub Actions runs `xcodebuild test` on a macOS runner, then signs, exports an IPA, and uploads to TestFlight. Build 27's 122 automated tests cover stable capture, the 1.5-second interval, live opening-text duplicate prevention, recent-two-page OCR/visual review, pause/resume, orientation mapping, Chinese and English paragraphs, multipage text PDFs, and persisted job/page deletion.
+GitHub Actions runs `xcodebuild test` on a macOS runner, then signs, exports an IPA, and uploads to TestFlight. Build 33 passed all 134 tests: the original 125 scanning/local-OCR/export regression tests and 9 enhancement tests. Simulator tests use local ad-hoc signing for real Keychain access; the distribution package uses App Store signing.
 
 GitHub Actions validates Swift compilation, simulator tests, and release configuration. It cannot replace physical-iPhone testing. Test thin and thick books, different surfaces and lighting, time from page stability to capture completion, misses, duplicates, spread splitting, gutter text, OCR errors, and complex layouts.
 
@@ -295,7 +299,7 @@ Hosted runners do not retain private signing keys. Automatically signing each in
 
 TestFlight is for testing and does not make an app searchable in the App Store. For public release, select a processed build in App Store Connect; complete store name, description, keywords, category, privacy-policy URL, support URL, screenshots, app icon, age rating, App Privacy answers, and export-compliance details; create an App Store version, select its build, complete App Review information, then choose **Add for Review / Submit for Review**. Users can search and download only after review approval and manual or automatic release.
 
-The current store version is `0.1.0` and the Bundle ID is `cn.juanye.pageflow`. Each public update must increase the store version and pass review again. A higher TestFlight build number alone does not update the public App Store version.
+Apple's upload API confirmed the previously approved version as `0.1.0`; this source and TestFlight update use `0.1.1` with the same Bundle ID, `cn.juanye.pageflow`. A public update requires submitting the corresponding store version in App Store Connect and passing review. A TestFlight upload does not automatically update the public App Store version.
 
 Repository: <https://github.com/HarvinX02/pageflow-ios>
 

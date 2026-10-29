@@ -8,7 +8,7 @@
 
 独立增强预览使用打包的 Markdown、KaTeX、DOMPurify 和字体，清理服务端 HTML 并禁止远程资源请求；支持自包含 HTML、Markdown、结构化 JSON 导出，旧 PDF/TXT 不切换数据源。本轮不接入 Jev，不内置匿名体验密钥，不宣称永久免费的正式云端额度。
 
-已补充中英文 README、[接入与测试说明](docs/MINICPM_OCR_INTEGRATION.md)、[隐私说明](docs/PRIVACY.md)和 XCTest。浏览器在竖向/横向视口检查表格、公式、脚本拦截和离线资源通过；iOS CI、签名与 TestFlight 结果待本轮发布后记录。
+已补充中英文 README、[接入与测试说明](docs/MINICPM_OCR_INTEGRATION.md)、[隐私说明](docs/PRIVACY.md)和 9 项 XCTest。浏览器竖向/横向视口及 iPhone 17 Pro 模拟器原生表格/公式截图检查通过。代码 `1082a5d` 已通过 [构建33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346) 的全部 134 项测试、Release 归档、签名导出和 TestFlight 上传，版本为 `0.1.1 (33)`；Apple 返回上传成功，处理完成状态及真机复杂文档准确率仍待验证。此前构建31因获批的 `0.1.0` 通道关闭而被拒收，本轮已提升版本号；模拟器改为本地 ad-hoc 签名以验证真实钥匙串，切换站点会撤销上传授权和自动增强。
 
 ## 2026-10-12：无文字图案页视觉兜底（构建28已验证）
 
