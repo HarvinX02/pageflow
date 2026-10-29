@@ -19,6 +19,8 @@ Keys stay in a region-specific, device-only Keychain item and are excluded from 
 
 Development validation: browser checks passed at 390×844 and 844×390 for table/formula rendering, viewport overflow, script sanitization, and zero remote requests. Added XCTest coverage includes request contracts, errors, consent, stale responses, manual edits, backup/restore, and WKWebView rendering. CI and TestFlight results will be recorded after completion. See the [integration notes](docs/MINICPM_OCR_INTEGRATION.md) and [privacy notes](docs/PRIVACY.md).
 
+Changing service regions revokes upload consent and disables automatic enhancement. Simulator tests use local ad-hoc signing to exercise real Keychain storage without a development certificate; distribution archiving retains the existing App Store signing/export flow.
+
 ## October 12, 2026 fix: visual fallback for symbol-only pages (build 28 verified)
 
 Previously, automatic capture treated a frame as having no page when Vision found neither a usable complete rectangle nor enough text regions. Pages containing only symbols, illustrations, or patterns could therefore produce zero scans. This iteration adds `ScannerVisualPageDetector`: when rectangle detection fails or yields no usable candidate, and text detection provides no page evidence, it checks a low-resolution grayscale grid for local edges, contrast, and printed coverage; qualifying content uses a slightly inset full-frame region and enters the existing stability gate. Real rectangles remain preferred, and a flat background does not trigger from brightness alone.
