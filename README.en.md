@@ -21,6 +21,8 @@ Development validation: browser checks passed at 390×844 and 844×390 for table
 
 Changing service regions revokes upload consent and disables automatic enhancement. Simulator tests use local ad-hoc signing to exercise real Keychain storage without a development certificate; distribution archiving retains the existing App Store signing/export flow.
 
+Apple's upload API confirmed that approved version `0.1.0` is closed to new builds (`90186` / `90062`), so this update raises the source version to `0.1.1`. Build 31 passed 134 tests, archiving, and signing, but its upload was rejected for the old version and is not recorded as uploaded.
+
 ## October 12, 2026 fix: visual fallback for symbol-only pages (build 28 verified)
 
 Previously, automatic capture treated a frame as having no page when Vision found neither a usable complete rectangle nor enough text regions. Pages containing only symbols, illustrations, or patterns could therefore produce zero scans. This iteration adds `ScannerVisualPageDetector`: when rectangle detection fails or yields no usable candidate, and text detection provides no page evidence, it checks a low-resolution grayscale grid for local edges, contrast, and printed coverage; qualifying content uses a slightly inset full-frame region and enters the existing stability gate. Real rectangles remain preferred, and a flat background does not trigger from brightness alone.
