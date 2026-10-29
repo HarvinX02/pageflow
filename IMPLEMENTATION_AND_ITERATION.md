@@ -2,6 +2,14 @@
 
 本文保留迭代历史；当前完整功能与参数以 [中文 README](README.md) / [English README](README.en.md) 为准。项目只做书页与文件扫描，暂不涉及宠物功能。Windows 用于修改代码，GitHub Actions 的 macOS 运行器负责 iOS 编译、测试和 TestFlight 上传。下面旧章节保留当时状态，不应将旧版永久删除等行为理解为当前实现。
 
+## 2026-10-30：MiniCPM 云端增强识别
+
+接入 ModelBest 的 MiniCPM-OCR 1.0 文档解析 API，iPhone 直接请求，无需电脑部署模型。新增按站点保存的钥匙串 API Key、明确上传授权、单页/任务增强、可选新页面自动处理、独立串行队列、取消和逐页重试。增强结果与本地 OCR/校对独立保存，参与备份恢复；删除或生成新图版本时取消旧请求，并校验页面/图片/请求标识。
+
+独立增强预览使用打包的 Markdown、KaTeX、DOMPurify 和字体，清理服务端 HTML 并禁止远程资源请求；支持自包含 HTML、Markdown、结构化 JSON 导出，旧 PDF/TXT 不切换数据源。本轮不接入 Jev，不内置匿名体验密钥，不宣称永久免费的正式云端额度。
+
+已补充中英文 README、[接入与测试说明](docs/MINICPM_OCR_INTEGRATION.md)、[隐私说明](docs/PRIVACY.md)和 XCTest。浏览器在竖向/横向视口检查表格、公式、脚本拦截和离线资源通过；iOS CI、签名与 TestFlight 结果待本轮发布后记录。
+
 ## 2026-10-12：无文字图案页视觉兜底（构建28已验证）
 
 用户反馈只有符号、插图或图案的页面自动扫描为零。根因是相机分析在没有可用矩形和足够文字区域时直接进入 `noPage`，没有 OCR 文字的图案页无法等待稳定或请求拍照。

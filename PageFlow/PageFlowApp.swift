@@ -8,6 +8,7 @@ struct PageFlowApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(library)
+                .environmentObject(library.cloudSettings)
         }
     }
 }

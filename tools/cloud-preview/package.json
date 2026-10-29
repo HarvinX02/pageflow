@@ -1,0 +1,19 @@
+{
+  "name": "pageflow-cloud-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test preview.test.mjs"
+  },
+  "dependencies": {
+    "@mdit/plugin-katex": "1.1.4",
+    "dompurify": "3.4.17",
+    "katex": "0.19.1",
+    "markdown-it": "15.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "@playwright/test": "1.56.1"
+  }
+}

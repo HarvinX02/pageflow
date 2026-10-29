@@ -59,6 +59,7 @@ struct ContentView: View {
     @State private var showingLibrary = false
     @State private var showingPages = false
     @State private var showingFinishOptions = false
+    @State private var showingCloudOCR = false
     @State private var isPreparingPreview = false
     @State private var requestedPreview: ExportPreviewRequest?
     @State private var previewNeedsOCR = false
@@ -324,6 +325,9 @@ struct ContentView: View {
                 .environmentObject(library)
                 .preferredColorScheme(.light)
         }
+        .sheet(isPresented: $showingCloudOCR) {
+            CloudOCRDocumentView().preferredColorScheme(.light)
+        }
         .sheet(item: $sharedFile) { item in
             ShareSheet(url: item.url)
         }
@@ -451,6 +455,7 @@ struct ContentView: View {
 
     private func landscapeActionsMenu(rotationDegrees: CGFloat) -> some View {
         Menu {
+            Button("增强识别", systemImage: "cloud") { showingCloudOCR = true }
             scanDirectionMenu
             Picker("单页或双页", selection: $scanMode) {
                 ForEach(ScanMode.allCases) { mode in Text(mode.title).tag(mode) }
@@ -523,6 +528,7 @@ struct ContentView: View {
 
     private var scannerActionsMenu: some View {
         Menu {
+            Button("增强识别", systemImage: "cloud") { showingCloudOCR = true }
             scanDirectionMenu
             Picker("单页或双页", selection: $scanMode) {
                 ForEach(ScanMode.allCases) { mode in Text(mode.title).tag(mode) }
@@ -858,7 +864,7 @@ struct ContentView: View {
     }
 }
 
-private struct ShareSheet: UIViewControllerRepresentable {
+struct ShareSheet: UIViewControllerRepresentable {
     let url: URL
 
     func makeUIViewController(context: Context) -> UIActivityViewController {

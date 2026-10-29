@@ -225,6 +225,7 @@ struct PageListView: View {
     @State private var editMode: EditMode = .inactive
     @State private var showingRecycleBin = false
     @State private var showingReprocessConfirmation = false
+    @State private var showingCloudOCR = false
 
     private var allPagesSelected: Bool {
         !library.activePages.isEmpty && library.activePages.allSatisfy {
@@ -325,6 +326,7 @@ struct PageListView: View {
                 .disabled(library.activePages.isEmpty)
             } else {
                 Menu {
+                    Button("增强识别", systemImage: "cloud") { showingCloudOCR = true }
                     Button("回收站 · \(library.recycledItems.count) 页", systemImage: "arrow.uturn.backward.circle") {
                         showingRecycleBin = true
                     }
@@ -375,6 +377,7 @@ struct PageListView: View {
 
     private var listWithConfirmations: some View {
         configuredList
+        .sheet(isPresented: $showingCloudOCR) { CloudOCRDocumentView() }
         .confirmationDialog("删除所选的 \(selectedPageIDs.count) 页？",
                             isPresented: $showingDeleteConfirmation) {
             Button("删除 \(selectedPageIDs.count) 页", role: .destructive) {
@@ -550,12 +553,14 @@ private struct PageDetailView: View {
                 Text("图像").tag(0)
                 Text("文字").tag(1)
                 Text("对照").tag(2)
+                Text("增强").tag(3)
             }
             .pickerStyle(.segmented)
             .padding(14)
             if selectedTab == 0 { imageTab }
             else if selectedTab == 1 { recognizedTextView }
-            else { comparisonView }
+            else if selectedTab == 2 { comparisonView }
+            else { CloudOCRPagePanel(pageID: currentPageID) }
         }
     }
 

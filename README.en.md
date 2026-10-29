@@ -7,7 +7,17 @@
 
 An iPhone client for continuous book-page and document scanning. Choose single-page or two-page-spread mode, tap **Start scanning**, and the rear camera continuously analyzes the scene. It captures a high-quality image when a page is stable, then continues after a new page is turned without requiring a shutter tap per page.
 
-PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. It uses SwiftUI and Apple frameworks without third-party iOS dependencies. Capture, OCR, and duplicate decisions run on-device.
+PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. Capture, default Vision OCR, and duplicate decisions run on-device. Optional MiniCPM cloud enhancement requires a user-provided API key and explicit upload consent, with table/formula previews and HTML, Markdown, and JSON exports.
+
+## October 30, 2026: MiniCPM cloud document enhancement
+
+The iPhone connects directly to the China or global ModelBest MiniCPM-OCR 1.0 document-parsing API. Open **Enhancement** from the scanner or page list, save the selected region's API key, and approve uploads before submitting a page or the document's unfinished pages. Automatic enhancement of new captures/imports is optional. A serial network queue runs independently of capture; authentication, quota, throttling, and network failures remain retryable per page.
+
+Cloud results are stored separately from local OCR and manual corrections. The new page-detail enhancement tab previews document Markdown, HTML tables, and LaTeX formulas using bundled Markdown, KaTeX, sanitization code, and fonts, without fetching remote preview resources. Dedicated sharing exports portable HTML, Markdown, or structured JSON. Existing text/image PDF and TXT exports retain their original data source; structured table/formula PDF export is not included.
+
+Keys stay in a region-specific, device-only Keychain item and are excluded from Git, task storage, backups, and exports. Uploads default to off. Revoking permission cancels pending local requests but cannot retract documents already delivered to the provider. Results survive task backup/restore; late responses cannot replace deleted/recropped pages or manual text. MiniCPM-OCR 1.0 currently advertises zero pricing, without a permanent-free or unlimited-use guarantee. Jev scoring is not integrated in this iteration.
+
+Development validation: browser checks passed at 390×844 and 844×390 for table/formula rendering, viewport overflow, script sanitization, and zero remote requests. Added XCTest coverage includes request contracts, errors, consent, stale responses, manual edits, backup/restore, and WKWebView rendering. CI and TestFlight results will be recorded after completion. See the [integration notes](docs/MINICPM_OCR_INTEGRATION.md) and [privacy notes](docs/PRIVACY.md).
 
 ## October 12, 2026 fix: visual fallback for symbol-only pages (build 28 verified)
 

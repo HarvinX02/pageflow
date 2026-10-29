@@ -166,7 +166,8 @@ enum DocumentArchive {
 
     private static func validTextMetadata(_ page: ScanPage) -> Bool {
         guard (page.recognizedText?.utf8.count ?? 0) <= 2_000_000,
-              (-4...4).contains(page.rotationQuarterTurns ?? 0) else { return false }
+              (-4...4).contains(page.rotationQuarterTurns ?? 0),
+              page.enhancedOCR?.isValid != false else { return false }
         guard let analysis = page.analysis else { return true }
         guard analysis.lines.count <= 20000, analysis.text.utf8.count <= 2_000_000,
               analysis.rawText.utf8.count <= 2_000_000, analysis.visualFingerprint.count <= 65536 else { return false }
