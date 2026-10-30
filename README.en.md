@@ -7,7 +7,7 @@
 
 An iPhone client for continuous book-page and document scanning. Choose single-page or two-page-spread mode, tap **Start scanning**, and the rear camera continuously analyzes the scene. It captures a high-quality image when a page is stable, then continues after a new page is turned without requiring a shutter tap per page.
 
-PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. Capture, default Vision OCR, and duplicate decisions run on-device. Optional MiniCPM cloud enhancement requires a user-provided API key and explicit upload consent, with table/formula previews and HTML, Markdown, and JSON exports.
+PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. Capture, default Vision OCR, and duplicate decisions run on-device. Optional MiniCPM cloud enhancement requires a user-provided API key and explicit upload consent, with table/formula previews, PDF viewing/sharing, and static HTML, Markdown, and JSON exports.
 
 ## October 30, 2026: MiniCPM cloud document enhancement
 
@@ -15,7 +15,9 @@ PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scan
 
 The previous HTML body depended on JavaScript, so file viewers that disabled scripts showed a blank page. Export now renders locally first and writes static HTML with content and embedded fonts, without scripts or network requests. Single-page Markdown no longer inserts a page heading and shares its text generator with the Source panel; multipage exports retain page boundaries. External Markdown viewers still need HTML-table and LaTeX support for rich rendering.
 
-The enhanced page has a PDF tab, and its sharing menu offers View PDF for individual pages or the entire task, with continuous viewing and sharing. Enhanced PDFs use the same document content and render locally into paginated A4 pages with tables and formulas. New regressions check Markdown text equality, actual HTML files with JavaScript disabled, long-table pagination, final-page retention, and nonblank PDF pixels. This iteration's iOS build/upload result will be recorded after publishing.
+The enhanced page has a PDF tab, and its sharing menu offers View PDF for individual pages or the entire task, with continuous viewing and sharing. Enhanced PDFs use the same document content and render locally into paginated A4 pages with tables and formulas. New regressions check Markdown text equality, actual HTML files with JavaScript disabled, long-table pagination, final-page retention, and nonblank PDF pixels. Build 37 passed all 137 tests and uploaded `0.1.1 (37)` to TestFlight.
+
+Re-export existing enhancement results without uploading or recognizing them again. Long tables span pages but continuation pages currently do not repeat the header. PDFKit text extraction may reorder low-baseline symbols such as underscores in complex layouts; fixed-page display is unaffected. The [enhanced PDF sample](docs/examples/enhanced-export-preview.pdf), [first-page image](docs/examples/enhanced-export-preview.png), and [HTML screenshot with scripts disabled](docs/examples/enhanced-html-no-javascript.png) use synthetic content exported through the actual app code.
 
 The iPhone connects directly to the China or global ModelBest MiniCPM-OCR 1.0 document-parsing API. Open **Enhancement** from the scanner or page list, save the selected region's API key, and approve uploads before submitting a page or the document's unfinished pages. Automatic enhancement of new captures/imports is optional. A serial network queue runs independently of capture; authentication, quota, throttling, and network failures remain retryable per page.
 
@@ -23,7 +25,7 @@ Cloud results are stored separately from local OCR and manual corrections. The p
 
 Keys stay in a region-specific, device-only Keychain item and are excluded from Git, task storage, backups, and exports. Uploads default to off. Revoking permission cancels pending local requests but cannot retract documents already delivered to the provider. Results survive task backup/restore; late responses cannot replace deleted/recropped pages or manual text. MiniCPM-OCR 1.0 currently advertises zero pricing, without a permanent-free or unlimited-use guarantee. Jev scoring is not integrated in this iteration.
 
-Validation: browser checks passed at 390×844 and 844×390 for table/formula rendering, viewport overflow, script sanitization, and zero remote requests. [GitHub Actions build 33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346) passed 134 iOS tests, including 9 new enhancement tests, Release archiving, signed export, and TestFlight upload as `0.1.1 (33)`. Native iPhone simulator table/formula screenshots were visually checked. Real-document accuracy and personal-account quotas still require device testing. See the [integration notes](docs/MINICPM_OCR_INTEGRATION.md) and [privacy notes](docs/PRIVACY.md).
+Validation: browser checks passed at 390×844 and 844×390 for table/formula rendering, viewport overflow, script sanitization, and zero remote requests; actual static HTML files also displayed with JavaScript disabled. [GitHub Actions build 37](https://github.com/HarvinX02/pageflow-ios/actions/runs/41068703899) passed 137 iOS tests, including 12 enhancement/export tests, Release archiving, signed export, and TestFlight upload as `0.1.1 (37)`. Native iPhone simulator table/formula screenshots and all five enhanced PDF pages were visually checked. Build 33 with 134 tests remains the original integration baseline. Real-document accuracy and personal-account quotas still require device testing. See the [integration notes](docs/MINICPM_OCR_INTEGRATION.md) and [privacy notes](docs/PRIVACY.md).
 
 Changing service regions revokes upload consent and disables automatic enhancement. Simulator tests use local ad-hoc signing to exercise real Keychain storage without a development certificate; distribution archiving retains the existing App Store signing/export flow.
 
@@ -49,13 +51,13 @@ This iteration addresses three physical-device reports and was validated by [Git
 
 This iteration applies the approved visual sample to the landscape scanner UI. For physical clockwise `+90°` (`landscapeLeft`), the toolbar is a horizontal row at the top, Start/Pause is centered at the bottom, and the scan status is centered on the right. For physical counterclockwise `-90°` (`landscapeRight`), Start/Pause moves to the top with extra Dynamic Island clearance, the toolbar moves to the bottom, and the scan status is centered on the left. Toolbar icons, the Start/Pause icon, and the complete scan-status pill (background, icon, and text) rotate by the corresponding `+90°` or `-90°`. The camera preview remains aspect-fill with transparent overlays, and there is no `180°` landscape branch.
 
-Based on device feedback, this change swapped the clockwise/counterclockwise mapping while retaining the direction-angle regression test. Its build 25 validation remains below as historical context; build 33 is the current TestFlight upload.
+Based on device feedback, this change swapped the clockwise/counterclockwise mapping while retaining the direction-angle regression test. Its build 25 validation remains below as historical context; build 37 is the current TestFlight upload.
 
-## Latest validated version: 0.1.1 (33)
+## Latest validated version: 0.1.1 (37)
 
-Commit `1082a5d` passed [GitHub Actions build 33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346): all 134 tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload succeeded. Apple returned `UPLOAD SUCCEEDED with no errors` for `0.1.1 (33)`. Update in TestFlight after Apple finishes processing; completed processing and public App Store review were not confirmed in this iteration. Build 28 and earlier successful builds remain historical baselines.
+Commit `e69b766` passed [GitHub Actions build 37](https://github.com/HarvinX02/pageflow-ios/actions/runs/41068703899): all 137 tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload succeeded. Apple returned `UPLOAD SUCCEEDED with no errors` for `0.1.1 (37)`. Update in TestFlight after Apple finishes processing; completed processing and public App Store review were not confirmed in this iteration. Build 33 and earlier successful builds remain historical baselines.
 
-Tests retain capture, duplicate, gutter, PDF, correction, import and recovery coverage, adding cloud contracts, real Keychain storage, region consent, stale responses, manual-edit protection, enhanced backup/restore and visible WebKit previews. Bilingual PDF and table/formula samples were visually checked. Real-iPhone framing, latency, lighting, gutters, misses/duplicates, complex-document accuracy and personal API-key quotas still require device measurements.
+Tests retain capture, duplicate, gutter, PDF, correction, import and recovery coverage, and cover cloud contracts, real Keychain storage, region consent, stale responses, manual-edit protection, enhanced backup/restore, visible WebKit previews, and actual enhanced MD/HTML/PDF files. Bilingual PDF, table/formula and long-table pagination samples were visually checked. Real-iPhone framing, latency, lighting, gutters, misses/duplicates, complex-document accuracy and personal API-key quotas still require device measurements.
 
 ## October 4, 2026 iteration: landscape UI and rotation-lock regression
 
@@ -260,8 +262,8 @@ Planar perspective correction and gutter splitting remove surroundings and retai
 | [OCRProcessing.swift](PageFlow/OCRProcessing.swift) | Text orientation, tilt compensation, block/row/paragraph order, marginal text, and complete-page duplicate checks. |
 | [OCRRegionRefinement.swift](PageFlow/OCRRegionRefinement.swift) | Real crop planning, coordinate mapping and geometry-supported missing-row recovery. |
 | [MiniCPMOCR.swift](PageFlow/MiniCPMOCR.swift) | MiniCPM document parsing, response validation, region consent and Keychain credentials. |
-| [CloudOCRViews.swift](PageFlow/CloudOCRViews.swift) | Cloud settings, document/page enhancement, WKWebView previews and sharing. |
-| [CloudOCRExporter.swift](PageFlow/CloudOCRExporter.swift) / [cloud-preview](tools/cloud-preview) | HTML, Markdown and JSON exports, offline table/formula rendering and browser tests. |
+| [CloudOCRViews.swift](PageFlow/CloudOCRViews.swift) | Cloud settings, document/page enhancement, document/PDF/source previews and sharing. |
+| [CloudOCRExporter.swift](PageFlow/CloudOCRExporter.swift) / [cloud-preview](tools/cloud-preview) | Enhanced A4 PDF, static HTML, Markdown and JSON exports, offline table/formula rendering and browser tests. |
 | [PageImageProcessor.swift](PageFlow/PageImageProcessor.swift) | Orientation normalization, continuous dark-band gutter detection, gap-free splitting, and inverse mapping to complete source images. |
 | [LayoutTextExporter.swift](PageFlow/LayoutTextExporter.swift) | Baseline row grouping, page-level typography and natural glyphs, text-only PDF coordinates, TXT rows/spacing/page order, manual-edit compatibility. |
 | [ImageEditProcessing.swift](PageFlow/ImageEditProcessing.swift) | Source decoding, corner validation, perspective edits. |
@@ -275,11 +277,11 @@ Planar perspective correction and gutter splitting remove surroundings and retai
 | [OCRProcessingTests.swift](PageFlowTests/OCRProcessingTests.swift) | Reading order, footnote protection, numeric differences, and Vision integration with a generated rotated page. |
 | [RecycleBinTests.swift](PageFlowTests/RecycleBinTests.swift) | Legacy migration, restart/subset restoration, rollback, permanent deletion, and image exports. |
 | [PageImageProcessorTests.swift](PageFlowTests/PageImageProcessorTests.swift) | Odd-width split coverage and gutter boundary handling. |
-| [MiniCPMOCRTests.swift](PageFlowTests/MiniCPMOCRTests.swift) | API contracts, real Keychain storage, region consent, manual-edit protection, stale results, backup/restore and visible WebKit previews. |
+| [MiniCPMOCRTests.swift](PageFlowTests/MiniCPMOCRTests.swift) | API contracts, real Keychain storage, region consent, manual-edit protection, stale results, backup/restore, visible WebKit previews, and actual enhanced export files. |
 
 ## Validation and current limits
 
-GitHub Actions runs `xcodebuild test` on a macOS runner, then signs, exports an IPA, and uploads to TestFlight. Build 33 passed all 134 tests: the original 125 scanning/local-OCR/export regression tests and 9 enhancement tests. Simulator tests use local ad-hoc signing for real Keychain access; the distribution package uses App Store signing.
+GitHub Actions runs `xcodebuild test` on a macOS runner, then signs, exports an IPA, and uploads to TestFlight. Build 37 passed all 137 tests: the original 125 scanning/local-OCR/export regression tests and 12 enhancement/export tests. Simulator tests use local ad-hoc signing for real Keychain access; the distribution package uses App Store signing.
 
 GitHub Actions validates Swift compilation, simulator tests, and release configuration. It cannot replace physical-iPhone testing. Test thin and thick books, different surfaces and lighting, time from page stability to capture completion, misses, duplicates, spread splitting, gutter text, OCR errors, and complex layouts.
 

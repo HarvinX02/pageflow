@@ -7,7 +7,7 @@
 
 面向书页和文件的 iPhone 连续扫描客户端。选择单页或双页模式并点击“开始扫描”后，后置摄像头持续分析画面；书页稳定时自动采集，翻到新页后继续工作，不需要逐页按快门。
 
-当前支持 iOS 17 及以上系统、单页与双页扫描、竖屏与横屏、连续翻页、原图保留与四角裁剪、旋转及颜色调整、图文对照和逐行校对、搜索与标签、图片/PDF导入与任务备份、OCR 段落整理、页眉页脚过滤、文字水印过滤、可恢复的页面与任务删除、纯文字/扫描图 PDF 预览、逐页图片、拼接长图和 TXT 导出。扫描、默认 Vision OCR 和判重在设备本地执行；可选 MiniCPM 云端增强识别需自行配置 API Key 并明确允许上传。增强文档可预览表格、公式，并导出 HTML、Markdown 和 JSON。
+当前支持 iOS 17 及以上系统、单页与双页扫描、竖屏与横屏、连续翻页、原图保留与四角裁剪、旋转及颜色调整、图文对照和逐行校对、搜索与标签、图片/PDF导入与任务备份、OCR 段落整理、页眉页脚过滤、文字水印过滤、可恢复的页面与任务删除、纯文字/扫描图 PDF 预览、逐页图片、拼接长图和 TXT 导出。扫描、默认 Vision OCR 和判重在设备本地执行；可选 MiniCPM 云端增强识别需自行配置 API Key 并明确允许上传。增强文档可预览表格、公式，并查看/分享 PDF 或导出静态 HTML、Markdown 和 JSON。
 
 ## 2026-10-30：MiniCPM 云端增强识别
 
@@ -15,7 +15,9 @@
 
 此前 HTML 的正文完全依赖打开文件后的 JavaScript，禁用脚本的文件预览器会显示空白。现在导出前在本机完成 Markdown/表格/公式渲染，生成带正文与内嵌字体的静态 HTML，导出文件不含脚本，也不请求网络。MD 单页导出不再额外插入页标题，与“源码”面板共用文本生成；多页保留页序分隔。MD 是源码格式，外部阅读器对 HTML 表格和 LaTeX 的支持会影响显示。
 
-增强页面新增“PDF”标签，分享菜单新增“查看 PDF”，支持单页和整个任务的增强 PDF 查看、连续滚动与分享。PDF 使用增强文档相同的渲染内容，在本机按 A4 分页，保留表格和公式；原有本地 OCR/PDF 仍独立。新增回归检查 MD 文件文本一致性、禁用脚本后的实际 HTML 文件、长表格分页、尾页保留和 PDF 非空白像素；本轮 iOS 构建与上传结果待发布后记录。
+增强页面新增“PDF”标签，分享菜单新增“查看 PDF”，支持单页和整个任务的增强 PDF 查看、连续滚动与分享。PDF 使用增强文档相同的渲染内容，在本机按 A4 分页，保留表格和公式；原有本地 OCR/PDF 仍独立。新增回归检查 MD 文件文本一致性、禁用脚本后的实际 HTML 文件、长表格分页、尾页保留和 PDF 非空白像素；已通过构建37的全部 137 项测试并上传 TestFlight `0.1.1 (37)`。
+
+已有增强结果直接重新导出即可，无需重新上传识别。长表格可以跨页，续页暂不重复表头；PDFKit 复制复杂版面时可能重排下划线等符号，固定版面显示不受影响。[增强 PDF 样张](docs/examples/enhanced-export-preview.pdf)、[PDF 首页面](docs/examples/enhanced-export-preview.png)和[禁用脚本后的 HTML 截图](docs/examples/enhanced-html-no-javascript.png)来自实际导出路径的人工合成样本。
 
 无需电脑运行模型，iPhone 可直接连接 ModelBest 国内站或国际站的 MiniCPM-OCR 1.0 文档解析 API。扫描菜单或页面列表选择“增强识别”，在设置中获取并保存当前站点的 API Key；首次提交须确认上传。支持单页、整个任务未完成页及可选的新页面自动增强。云端任务串行执行，不等待其完成才拍下一页；授权、网络、额度或限流失败可逐页重试。
 
@@ -23,7 +25,7 @@
 
 API Key 仅保存在按站点区分的本机钥匙串；不入库、不提交 GitHub、不进入备份。上传默认关闭，关闭授权会取消本机待处理请求，不能撤回已经送达云端的数据。增强结果随任务备份/恢复；裁剪、旋转或重扫会产生新页面，旧增强结果留在回收站旧版本，迟到请求不能覆盖新页或校对文字。识别主模型目前公开标价为 0，但不承诺永久免费或无限额度，Jev 质检暂未接入。
 
-本轮验证：HTML 在 390×844 与 844×390 浏览器视口下通过表格/公式渲染、无页面横向溢出、恶意脚本拦截和无远程资源请求检查。[GitHub Actions 构建33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346) 已通过 134 项 iOS 测试（含 9 项新增增强识别测试）、Release 归档、签名导出和 TestFlight 上传，版本为 `0.1.1 (33)`。已检查 iPhone 模拟器原生表格/公式截图；真实文档准确率和个人账号额度仍需真机验证。详见[接入说明](docs/MINICPM_OCR_INTEGRATION.md)和[隐私说明](docs/PRIVACY.md)。
+本轮验证：HTML 在 390×844 与 844×390 浏览器视口下通过表格/公式渲染、无页面横向溢出、恶意脚本拦截和无远程资源请求检查；实际静态 HTML 禁用脚本后同样可见。[GitHub Actions 构建37](https://github.com/HarvinX02/pageflow-ios/actions/runs/41068703899) 已通过 137 项 iOS 测试（含 12 项增强识别与导出测试）、Release 归档、签名导出和 TestFlight 上传，版本为 `0.1.1 (37)`。已检查 iPhone 模拟器原生表格/公式截图和全部 5 页增强 PDF；真实文档准确率和个人账号额度仍需真机验证。首次接入的构建33（134 项测试）保留为历史基线。详见[接入说明](docs/MINICPM_OCR_INTEGRATION.md)和[隐私说明](docs/PRIVACY.md)。
 
 切换服务站点后需重新授权上传，并关闭自动增强。CI 模拟器测试使用本地 ad-hoc 签名，以验证真实钥匙串读写，不需要开发证书；分发归档仍使用已有的 App Store 签名导出流程。
 
@@ -49,13 +51,13 @@ Apple 上传接口确认 `0.1.0` 已获批并关闭新构建通道（`90186` / `
 
 本轮按确认的视觉样本调整横屏扫描界面。物理顺时针 `+90°`（`landscapeLeft`）时，工具栏改为屏幕上方横向排列，开始/暂停位于屏幕下方正中，扫描状态位于屏幕右侧中间；物理逆时针 `-90°`（`landscapeRight`）时，开始/暂停移到屏幕上方并留出灵动岛安全间距，工具栏移到屏幕下方，扫描状态位于屏幕左侧中间。工具栏图标、开始/暂停图标以及整个扫描状态提示（背景、图标和文字）都随对应方向旋转 `+90°` 或 `-90°`。横屏预览继续使用填充模式，控件只做透明叠加，不额外缩小取景画面；不存在 `180°` 横屏分支。
 
-本次根据真机反馈交换顺时针/逆时针映射，并保留方向角度回归测试。构建25的历史验证记录仍保留在下方；当前 TestFlight 发布状态以构建33为准。
+本次根据真机反馈交换顺时针/逆时针映射，并保留方向角度回归测试。构建25的历史验证记录仍保留在下方；当前 TestFlight 发布状态以构建37为准。
 
-## 最新验证版本：0.1.1（33）
+## 最新验证版本：0.1.1（37）
 
-代码 `1082a5d` 已通过 [GitHub Actions 构建33](https://github.com/HarvinX02/pageflow-ios/actions/runs/40918159346)：134 项测试、Debug 编译、Release 归档、App Store 签名 IPA 导出及 TestFlight 上传均成功，Apple 返回 `UPLOAD SUCCEEDED with no errors`。版本 `0.1.1 (33)` 已上传；Apple 处理完成后可在 TestFlight 更新。处理完成状态和正式商店审核尚未在本轮确认，构建28及更早的成功构建作为历史基线保留。
+代码 `e69b766` 已通过 [GitHub Actions 构建37](https://github.com/HarvinX02/pageflow-ios/actions/runs/41068703899)：137 项测试、Debug 编译、Release 归档、App Store 签名 IPA 导出及 TestFlight 上传均成功，Apple 返回 `UPLOAD SUCCEEDED with no errors`。版本 `0.1.1 (37)` 已上传；Apple 处理完成后可在 TestFlight 更新。处理完成状态和正式商店审核尚未在本轮确认，构建33及更早的成功构建作为历史基线保留。
 
-自动测试保留实时防重、采集间隔、翻页稳定、书脊分割、PDF 排版、校对、导入与回收恢复，并新增云端 API 契约、钥匙串/站点授权、迟到结果、人工校对保护、增强备份恢复和可见 WebKit 预览。已检查中英文 PDF 及表格/公式样张。真实 iPhone 的取景、翻页延迟、复杂光照、厚书书脊、漏重页、复杂文档准确率与个人 API Key 额度仍需实测。
+自动测试保留实时防重、采集间隔、翻页稳定、书脊分割、PDF 排版、校对、导入与回收恢复，并覆盖云端 API 契约、钥匙串/站点授权、迟到结果、人工校对保护、增强备份恢复、可见 WebKit 预览及增强 MD/HTML/PDF 实际文件。已检查中英文 PDF、表格/公式与增强长表分页样张。真实 iPhone 的取景、翻页延迟、复杂光照、厚书书脊、漏重页、复杂文档准确率与个人 API Key 额度仍需实测。
 
 ## 2026-10-04 迭代：横屏界面与旋转锁定回归
 
@@ -260,8 +262,8 @@ TXT按几何行归并片段，估计等宽字符单元来保留缩进、列间�
 | [OCRProcessing.swift](PageFlow/OCRProcessing.swift) | 文字方向、倾斜补偿、列/行/段落排序、边缘文字及完整页面判重。 |
 | [OCRRegionRefinement.swift](PageFlow/OCRRegionRefinement.swift) | 局部裁图规划、坐标回映、带几何证据的漏行补识。 |
 | [MiniCPMOCR.swift](PageFlow/MiniCPMOCR.swift) | MiniCPM 文档解析 API、响应校验、站点授权与钥匙串密钥。 |
-| [CloudOCRViews.swift](PageFlow/CloudOCRViews.swift) | 云端设置、任务与单页增强、WKWebView 预览和分享。 |
-| [CloudOCRExporter.swift](PageFlow/CloudOCRExporter.swift) / [cloud-preview](tools/cloud-preview) | HTML、Markdown、JSON 导出，离线表格/公式渲染与浏览器测试。 |
+| [CloudOCRViews.swift](PageFlow/CloudOCRViews.swift) | 云端设置、任务与单页增强、文档/PDF/源码预览和分享。 |
+| [CloudOCRExporter.swift](PageFlow/CloudOCRExporter.swift) / [cloud-preview](tools/cloud-preview) | A4 增强 PDF、静态 HTML、Markdown、JSON 导出，离线表格/公式渲染与浏览器测试。 |
 | [PageImageProcessor.swift](PageFlow/PageImageProcessor.swift) | 方向归一、连续暗带书脊检测、无缝双页拆分及到完整原图的逆坐标映射。 |
 | [LayoutTextExporter.swift](PageFlow/LayoutTextExporter.swift) | 基线归并、整页字体层级与自然字形、纯文字PDF坐标绘制、TXT行列页序、人工编辑兼容。 |
 | [ImageEditProcessing.swift](PageFlow/ImageEditProcessing.swift) | 原图解码、四角验证与透视编辑。 |
@@ -275,11 +277,11 @@ TXT按几何行归并片段，估计等宽字符单元来保留缩进、列间�
 | [OCRProcessingTests.swift](PageFlowTests/OCRProcessingTests.swift) | 阅读顺序、脚注保护、数字差异判重和旋转合成页 Vision 集成测试。 |
 | [RecycleBinTests.swift](PageFlowTests/RecycleBinTests.swift) | 升级兼容、重启恢复、部分恢复顺序、写入失败回滚、永久删除和图片导出。 |
 | [PageImageProcessorTests.swift](PageFlowTests/PageImageProcessorTests.swift) | 奇数宽度无缝拆分及切点边界。 |
-| [MiniCPMOCRTests.swift](PageFlowTests/MiniCPMOCRTests.swift) | API 契约、真实钥匙串、站点授权、人工校对保护、迟到结果、备份恢复和 WebKit 可见预览。 |
+| [MiniCPMOCRTests.swift](PageFlowTests/MiniCPMOCRTests.swift) | API 契约、真实钥匙串、站点授权、人工校对保护、迟到结果、备份恢复、WebKit 可见预览和增强导出实际文件回归。 |
 
 ## 验证与已知边界
 
-GitHub Actions 在 macOS runner 上运行 `xcodebuild test`，再执行签名、IPA 导出和 TestFlight 上传。构建33的 134 项自动化测试包含原有 125 项扫描/本地 OCR/导出回归，以及 9 项增强识别测试；模拟器使用本地 ad-hoc 签名验证真实钥匙串，分发包仍采用 App Store 签名。
+GitHub Actions 在 macOS runner 上运行 `xcodebuild test`，再执行签名、IPA 导出和 TestFlight 上传。构建37的 137 项自动化测试包含原有 125 项扫描/本地 OCR/导出回归，以及 12 项增强识别与导出测试；模拟器使用本地 ad-hoc 签名验证真实钥匙串，分发包仍采用 App Store 签名。
 
 GitHub Actions 能验证 Swift 编译、模拟器测试和发布配置，不能代替真机验证。应在 iPhone 上用薄书、厚书、不同桌面和光线测试：页面稳定到拍摄完成的时间、漏扫、重扫、双页拆分、书脊附近文字、OCR 错字和复杂版面。
 
