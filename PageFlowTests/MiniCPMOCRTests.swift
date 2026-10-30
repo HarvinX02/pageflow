@@ -174,7 +174,7 @@ final class MiniCPMOCRTests: XCTestCase {
         let pages = [CloudOCRExportPage(pageNumber: 3, result: result)]
         XCTAssertEqual(CloudOCRExporter.markdown(pages), source)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).md")
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { if FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.removeItem(at: url) } }
         try await CloudOCRExporter.write(pages, title: "Markdown", format: .markdown, to: url)
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), CloudOCRExporter.markdown(pages))
         let combined = CloudOCRExporter.markdown(pages + [CloudOCRExportPage(pageNumber: 4, result: result)])
@@ -186,7 +186,7 @@ final class MiniCPMOCRTests: XCTestCase {
     func testExportedHTMLFileHasVisibleContentWithJavaScriptDisabled() async throws {
         let result = Self.exportResult("# Static export\n\n<table><tr><th>Item</th><th>Value</th></tr><tr><td>Test</td><td>123</td></tr></table>\n\n$$\\frac{1}{2}+x^2$$\n\n<script>window.injected=true</script>")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).html")
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { if FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.removeItem(at: url) } }
         try await CloudOCRExporter.write([CloudOCRExportPage(pageNumber: 1, result: result)], title: "Static", format: .html, to: url)
         let html = try String(contentsOf: url, encoding: .utf8)
         XCTAssertFalse(html.contains("<script"))
@@ -238,7 +238,7 @@ final class MiniCPMOCRTests: XCTestCase {
         let first = Self.exportResult("# 增强样本\n\n$$\\frac{1}{2}+x^2$$\n\n<table><thead><tr><th>Item</th><th>Description</th><th>Amount</th></tr></thead><tbody>\(rows)</tbody></table>")
         let last = Self.exportResult("# Second source page\n\nEND_OF_DOCUMENT")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { if FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.removeItem(at: url) } }
         try await CloudOCRExporter.write([CloudOCRExportPage(pageNumber: 1, result: first), CloudOCRExportPage(pageNumber: 2, result: last)],
                                         title: "Enhanced PDF", format: .pdf, to: url)
         let document = try XCTUnwrap(PDFDocument(url: url))

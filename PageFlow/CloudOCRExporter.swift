@@ -129,7 +129,7 @@ private enum CloudOCRRenderer {
     private static func withDocument<T>(_ source: String,
                                          output: (WKWebView) async throws -> T) async throws -> T {
         guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-            .filter({ $0.activationState == .foregroundActive })
+            .filter({ $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive })
             .flatMap(\.windows).first(where: { $0.isKeyWindow }) else { throw CloudOCRRenderError.foregroundRequired }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -142,7 +142,8 @@ private enum CloudOCRRenderer {
         var ready = false
         while Date() < deadline {
             try Task.checkCancellation()
-            guard window.windowScene?.activationState == .foregroundActive else {
+            guard let state = window.windowScene?.activationState,
+                  state == .foregroundActive || state == .foregroundInactive else {
                 throw CloudOCRRenderError.foregroundRequired
             }
             if (try? await view.evaluateJavaScript("window.pageflowPreviewReady === true")) as? Bool == true {
@@ -155,8 +156,9 @@ private enum CloudOCRRenderer {
         _ = try await view.callAsyncJavaScript("""
             await Promise.race([
                 (async () => {
+                    document.body.getBoundingClientRect();
                     await document.fonts.ready;
-                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    document.body.getBoundingClientRect();
                 })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('Layout timeout')), 15000))
             ]);
