@@ -1,4 +1,5 @@
 import UIKit
+import PDFKit
 import WebKit
 import XCTest
 @testable import PageFlow
@@ -165,6 +166,105 @@ final class MiniCPMOCRTests: XCTestCase {
         let data = Data("{\"id\":\"00000000-0000-0000-0000-000000000001\",\"capturedAt\":0,\"imageFileName\":\"page.jpg\"}".utf8)
         let page = try JSONDecoder().decode(ScanPage.self, from: data)
         XCTAssertNil(page.enhancedOCR)
+    }
+
+    func testMarkdownExportMatchesSourceWithoutAddingSinglePageHeading() async throws {
+        let source = "# Original heading\n\n<table><tr><td>123</td></tr></table>\n\n$$x^2$$"
+        let result = Self.exportResult(source)
+        let pages = [CloudOCRExportPage(pageNumber: 3, result: result)]
+        XCTAssertEqual(CloudOCRExporter.markdown(pages), source)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).md")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await CloudOCRExporter.write(pages, title: "Markdown", format: .markdown, to: url)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), CloudOCRExporter.markdown(pages))
+        let combined = CloudOCRExporter.markdown(pages + [CloudOCRExportPage(pageNumber: 4, result: result)])
+        XCTAssertTrue(combined.hasPrefix("## 第 3 页\n\n# Original heading"))
+        XCTAssertTrue(combined.contains("\n\n---\n\n## 第 4 页"))
+    }
+
+    @MainActor
+    func testExportedHTMLFileHasVisibleContentWithJavaScriptDisabled() async throws {
+        let result = Self.exportResult("# Static export\n\n<table><tr><th>Item</th><th>Value</th></tr><tr><td>Test</td><td>123</td></tr></table>\n\n$$\\frac{1}{2}+x^2$$\n\n<script>window.injected=true</script>")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).html")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await CloudOCRExporter.write([CloudOCRExportPage(pageNumber: 1, result: result)], title: "Static", format: .html, to: url)
+        let html = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertFalse(html.contains("<script"))
+        XCTAssertTrue(html.contains("script-src 'none'"))
+        XCTAssertTrue(html.contains("<table>"))
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 760), configuration: configuration)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        window.frame = view.frame
+        let controller = UIViewController()
+        controller.view.addSubview(view)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previousWindow?.makeKey() }
+        view.loadFileURL(url, allowingReadAccessTo: url)
+        var loaded = false
+        for _ in 0..<160 {
+            if (try? await view.evaluateJavaScript("document.readyState === 'complete' && document.querySelectorAll('.katex').length === 1")) as? Bool == true {
+                loaded = true; break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(loaded)
+        let tableCount = try await view.evaluateJavaScript("document.querySelectorAll('table').length") as? Int
+        XCTAssertEqual(tableCount, 1)
+        var snapshot = try await view.takeSnapshot(configuration: nil)
+        for _ in 0..<30 {
+            if Self.hasVisiblePreview(snapshot) { break }
+            try await Task.sleep(for: .milliseconds(100))
+            snapshot = try await view.takeSnapshot(configuration: nil)
+        }
+        XCTAssertTrue(Self.hasVisiblePreview(snapshot))
+        let attachment = XCTAttachment(image: snapshot)
+        attachment.name = "MiniCPM-static-HTML-no-JavaScript"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let exported = XCTAttachment(data: Data(html.utf8), uniformTypeIdentifier: "public.html")
+        exported.name = "MiniCPM-static-export.html"
+        exported.lifetime = .keepAlways
+        add(exported)
+    }
+
+    @MainActor
+    func testEnhancedPDFPaginatesTablesAndRetainsLastSourcePage() async throws {
+        let rows = (1...80).map { "<tr><td>ROW_\($0)</td><td>Table value \($0)</td><td>123.45</td></tr>" }.joined()
+        let first = Self.exportResult("# 增强样本\n\n$$\\frac{1}{2}+x^2$$\n\n<table><thead><tr><th>Item</th><th>Description</th><th>Amount</th></tr></thead><tbody>\(rows)</tbody></table>")
+        let last = Self.exportResult("# Second source page\n\nEND_OF_DOCUMENT")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await CloudOCRExporter.write([CloudOCRExportPage(pageNumber: 1, result: first), CloudOCRExportPage(pageNumber: 2, result: last)],
+                                        title: "Enhanced PDF", format: .pdf, to: url)
+        let document = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertGreaterThanOrEqual(document.pageCount, 3)
+        XCTAssertLessThan(document.pageCount, 12)
+        XCTAssertTrue(document.string?.contains("ROW_80") == true)
+        XCTAssertTrue(document.string?.contains("END_OF_DOCUMENT") == true)
+        for index in 0..<document.pageCount {
+            let page = try XCTUnwrap(document.page(at: index))
+            XCTAssertEqual(page.bounds(for: .mediaBox).width, 595, accuracy: 1)
+            let image = page.thumbnail(of: CGSize(width: 595, height: 842), for: .mediaBox)
+            XCTAssertTrue(Self.hasVisiblePreview(image), "PDF page \(index + 1) must not be blank")
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "MiniCPM-enhanced-PDF-page-\(index + 1)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        let attachment = XCTAttachment(data: try Data(contentsOf: url), uniformTypeIdentifier: "com.adobe.pdf")
+        attachment.name = "MiniCPM-enhanced-export.pdf"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private static func exportResult(_ markdown: String) -> MiniCPMResult {
+        MiniCPMResult(recognizedAt: Date(), region: .china, markdown: markdown, imageWidth: 1200,
+                      imageHeight: 600, rotationAngle: 0, blocks: [], totalTokens: nil)
     }
 
     @MainActor

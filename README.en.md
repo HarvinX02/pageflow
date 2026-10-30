@@ -11,9 +11,15 @@ PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scan
 
 ## October 30, 2026: MiniCPM cloud document enhancement
 
+### Export correction: static HTML, matching Markdown source, and PDF viewing
+
+The previous HTML body depended on JavaScript, so file viewers that disabled scripts showed a blank page. Export now renders locally first and writes static HTML with content and embedded fonts, without scripts or network requests. Single-page Markdown no longer inserts a page heading and shares its text generator with the Source panel; multipage exports retain page boundaries. External Markdown viewers still need HTML-table and LaTeX support for rich rendering.
+
+The enhanced page has a PDF tab, and its sharing menu offers View PDF for individual pages or the entire task, with continuous viewing and sharing. Enhanced PDFs use the same document content and render locally into paginated A4 pages with tables and formulas. New regressions check Markdown text equality, actual HTML files with JavaScript disabled, long-table pagination, final-page retention, and nonblank PDF pixels. This iteration's iOS build/upload result will be recorded after publishing.
+
 The iPhone connects directly to the China or global ModelBest MiniCPM-OCR 1.0 document-parsing API. Open **Enhancement** from the scanner or page list, save the selected region's API key, and approve uploads before submitting a page or the document's unfinished pages. Automatic enhancement of new captures/imports is optional. A serial network queue runs independently of capture; authentication, quota, throttling, and network failures remain retryable per page.
 
-Cloud results are stored separately from local OCR and manual corrections. The new page-detail enhancement tab previews document Markdown, HTML tables, and LaTeX formulas using bundled Markdown, KaTeX, sanitization code, and fonts, without fetching remote preview resources. Dedicated sharing exports portable HTML, Markdown, or structured JSON. Existing text/image PDF and TXT exports retain their original data source; structured table/formula PDF export is not included.
+Cloud results are stored separately from local OCR and manual corrections. The page-detail enhancement tab previews document Markdown, HTML tables, and LaTeX formulas using bundled Markdown, KaTeX, sanitization code, and fonts, without fetching remote preview resources. Dedicated sharing exports PDF, static HTML, Markdown, or structured JSON. Existing local-OCR text/image PDF and TXT exports retain their original data source.
 
 Keys stay in a region-specific, device-only Keychain item and are excluded from Git, task storage, backups, and exports. Uploads default to off. Revoking permission cancels pending local requests but cannot retract documents already delivered to the provider. Results survive task backup/restore; late responses cannot replace deleted/recropped pages or manual text. MiniCPM-OCR 1.0 currently advertises zero pricing, without a permanent-free or unlimited-use guarantee. Jev scoring is not integrated in this iteration.
 

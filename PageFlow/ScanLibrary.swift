@@ -1467,13 +1467,13 @@ final class ScanLibrary: ObservableObject {
         }
         let destination = exportFileURL(for: document, extension: format.fileExtension)
         let title = document.title
-        exportQueue.addOperation {
+        Task {
             let result: Result<URL, Error>
             do {
-                try CloudOCRExporter.write(pages, title: title, format: format, to: destination)
+                try await CloudOCRExporter.write(pages, title: title, format: format, to: destination)
                 result = .success(destination)
             } catch { result = .failure(error) }
-            Task { @MainActor in completion(result) }
+            completion(result)
         }
     }
 

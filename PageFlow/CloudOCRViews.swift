@@ -1,4 +1,5 @@
 import SwiftUI
+import PDFKit
 import WebKit
 
 struct CloudOCRSettingsView: View {
@@ -166,6 +167,8 @@ struct CloudOCRPagePanel: View {
     @State private var displayMode = 0
     @State private var html: String?
     @State private var previewError: String?
+    @State private var pdfFile: CloudOCRSharedFile?
+    @State private var pdfError: String?
     private var page: ScanPage? { library.activePages.first { $0.id == pageID } }
     private var state: CloudOCRState? { library.cloudOCRStates[pageID] }
 
@@ -191,7 +194,7 @@ struct CloudOCRPagePanel: View {
             }
             if let result = page?.enhancedOCR {
                 Picker("增强结果", selection: $displayMode) {
-                    Text("文档").tag(0); Text("源码").tag(1)
+                    Text("文档").tag(0); Text("PDF").tag(1); Text("源码").tag(2)
                 }.pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, 10)
                 if result.failedBlockCount > 0 {
                     Label("\(result.failedBlockCount) 个区域识别失败，请对照原图。", systemImage: "exclamationmark.triangle")
@@ -199,9 +202,19 @@ struct CloudOCRPagePanel: View {
                 }
                 if !result.hasContent {
                     ContentUnavailableView("未识别到文字", systemImage: "doc.text")
-                } else if displayMode == 1 {
-                    ScrollView { Text(result.markdown).font(.system(size: 14, design: .monospaced))
+                } else if displayMode == 2 {
+                    let number = (library.activePages.firstIndex { $0.id == pageID } ?? 0) + 1
+                    ScrollView { Text(CloudOCRExporter.markdown([CloudOCRExportPage(pageNumber: number, result: result)]))
+                        .font(.system(size: 14, design: .monospaced))
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16) }
+                } else if displayMode == 1 {
+                    if let pdfFile {
+                        CloudOCRPDFView(url: pdfFile.url)
+                    } else if let pdfError {
+                        ContentUnavailableView(pdfError, systemImage: "doc.richtext")
+                    } else {
+                        ProgressView("正在生成 PDF").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 } else if let html { CloudOCRWebView(html: html) }
                 else if let previewError { ContentUnavailableView(previewError, systemImage: "doc.text") }
                 else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -221,6 +234,20 @@ struct CloudOCRPagePanel: View {
                 html = generated
             } catch { previewError = error.localizedDescription }
         }
+        .task(id: displayMode == 1 ? page?.enhancedOCR : nil) {
+            guard displayMode == 1, page?.enhancedOCR != nil else { return }
+            pdfFile = nil; pdfError = nil
+            let result = await withCheckedContinuation { continuation in
+                library.enqueueEnhancedExport(pageIDs: [pageID], format: .pdf) {
+                    continuation.resume(returning: $0)
+                }
+            }
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .success(let url): pdfFile = CloudOCRSharedFile(url: url)
+            case .failure(let error): pdfError = error.localizedDescription
+            }
+        }
     }
 }
 
@@ -229,6 +256,7 @@ struct CloudOCRExportMenu: View {
     var pageIDs: Set<UUID>? = nil
     @State private var exporting = false
     @State private var sharedFile: CloudOCRSharedFile?
+    @State private var pdfFile: CloudOCRSharedFile?
     @State private var errorMessage: String?
     private var available: Bool {
         let selected = library.activePages.filter { pageIDs?.contains($0.id) ?? true }
@@ -243,7 +271,9 @@ struct CloudOCRExportMenu: View {
                     library.enqueueEnhancedExport(pageIDs: pageIDs, format: format) { result in
                         exporting = false
                         switch result {
-                        case .success(let url): sharedFile = CloudOCRSharedFile(url: url)
+                        case .success(let url):
+                            if format == .pdf { pdfFile = CloudOCRSharedFile(url: url) }
+                            else { sharedFile = CloudOCRSharedFile(url: url) }
                         case .failure(let error): errorMessage = error.localizedDescription
                         }
                     }
@@ -257,10 +287,50 @@ struct CloudOCRExportMenu: View {
         .frame(width: 32, height: 32)
         .disabled(exporting || !available)
         .sheet(item: $sharedFile) { ShareSheet(url: $0.url) }
+        .sheet(item: $pdfFile) { CloudOCRPDFSheet(url: $0.url) }
         .alert("导出未完成", isPresented: Binding(
             get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
                 Button("好", role: .cancel) { errorMessage = nil }
             } message: { Text(errorMessage ?? "") }
+    }
+}
+
+private struct CloudOCRPDFSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let url: URL
+    var body: some View {
+        NavigationStack {
+            CloudOCRPDFView(url: url)
+                .navigationTitle("增强 PDF").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { dismiss() } label: { Image(systemName: "xmark") }
+                            .accessibilityLabel("关闭 PDF")
+                    }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    ShareLink(item: url) {
+                        Label("导出 PDF", systemImage: "square.and.arrow.up")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent).padding(16).background(.regularMaterial)
+                }
+        }
+    }
+}
+
+private struct CloudOCRPDFView: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.backgroundColor = .secondarySystemBackground
+        return view
+    }
+    func updateUIView(_ view: PDFView, context: Context) {
+        if view.document?.documentURL != url { view.document = PDFDocument(url: url) }
     }
 }
 
