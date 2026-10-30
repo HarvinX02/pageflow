@@ -261,9 +261,12 @@ final class MiniCPMOCRTests: XCTestCase {
         textAttachment.name = "MiniCPM-enhanced-PDF-extracted-text"
         textAttachment.lifetime = .keepAlways
         add(textAttachment)
-        let compactText = extracted.filter { !$0.isWhitespace }
-        XCTAssertTrue(compactText.contains("ROW_80"), "PDFKit extracted: \(String(reflecting: extracted.suffix(1200)))")
-        XCTAssertTrue(compactText.contains("END_OF_DOCUMENT"), "PDFKit extracted: \(String(reflecting: extracted.suffix(1200)))")
+        // PDFKit can reorder low-baseline underscores into separate text runs.
+        let compactPages = extractedPages.map { $0.filter { !$0.isWhitespace && $0 != "_" } }
+        XCTAssertTrue(compactPages.dropLast().contains { $0.contains("ROW80") && $0.contains("Tablevalue80") },
+                      "PDFKit extracted: \(String(reflecting: extracted.suffix(1200)))")
+        XCTAssertTrue(compactPages.last?.contains("ENDOFDOCUMENT") == true,
+                      "PDFKit extracted: \(String(reflecting: extracted.suffix(1200)))")
         let attachment = XCTAttachment(data: try Data(contentsOf: url), uniformTypeIdentifier: "com.adobe.pdf")
         attachment.name = "MiniCPM-enhanced-export.pdf"
         attachment.lifetime = .keepAlways
