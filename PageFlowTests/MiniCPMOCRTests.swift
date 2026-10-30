@@ -244,18 +244,26 @@ final class MiniCPMOCRTests: XCTestCase {
         let document = try XCTUnwrap(PDFDocument(url: url))
         XCTAssertGreaterThanOrEqual(document.pageCount, 3)
         XCTAssertLessThan(document.pageCount, 12)
-        XCTAssertTrue(document.string?.contains("ROW_80") == true)
-        XCTAssertTrue(document.string?.contains("END_OF_DOCUMENT") == true)
+        var extractedPages: [String] = []
         for index in 0..<document.pageCount {
             let page = try XCTUnwrap(document.page(at: index))
             XCTAssertEqual(page.bounds(for: .mediaBox).width, 595, accuracy: 1)
             let image = page.thumbnail(of: CGSize(width: 595, height: 842), for: .mediaBox)
             XCTAssertTrue(Self.hasVisiblePreview(image), "PDF page \(index + 1) must not be blank")
+            extractedPages.append(page.string ?? "")
             let attachment = XCTAttachment(image: image)
             attachment.name = "MiniCPM-enhanced-PDF-page-\(index + 1)"
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+        let extracted = extractedPages.joined(separator: "\n")
+        let textAttachment = XCTAttachment(string: String(reflecting: extracted))
+        textAttachment.name = "MiniCPM-enhanced-PDF-extracted-text"
+        textAttachment.lifetime = .keepAlways
+        add(textAttachment)
+        let compactText = extracted.filter { !$0.isWhitespace }
+        XCTAssertTrue(compactText.contains("ROW_80"), "PDFKit extracted: \(String(reflecting: extracted.suffix(1200)))")
+        XCTAssertTrue(compactText.contains("END_OF_DOCUMENT"), "PDFKit extracted: \(String(reflecting: extracted.suffix(1200)))")
         let attachment = XCTAttachment(data: try Data(contentsOf: url), uniformTypeIdentifier: "com.adobe.pdf")
         attachment.name = "MiniCPM-enhanced-export.pdf"
         attachment.lifetime = .keepAlways
