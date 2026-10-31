@@ -16,6 +16,19 @@ final class MiniCPMOCRTests: XCTestCase {
         ])
     }
 
+    private static func oxrResponse(picture: Bool = false, width: Int = 1200) throws -> Data {
+        let content = picture ? "![](outputs/page/imgs/0_0.png)" : "OXR_RESULT"
+        let block: [String: Any] = ["idx": 0, "type": picture ? "Picture" : "Text",
+                                    "bbox": [10, 10, 1000, 500], "content": content,
+                                    "format": picture ? "markdown" : "text"]
+        let page: [String: Any] = ["page_size": ["w": width, "h": 600], "blocks": [block]]
+        let outputs: [String: Any] = ["markdown": content, "json": ["pages": [page]]]
+        return try JSONSerialization.data(withJSONObject: [
+            "code": 0, "warnings": ["Test service notice"],
+            "data": ["task_id": "test-task", "result": ["outputs": outputs]],
+        ])
+    }
+
     private func client(_ handler: @escaping (URLRequest) throws -> (Int, Data)) -> MiniCPMClient {
         CloudOCRMockProtocol.handler = handler
         let configuration = URLSessionConfiguration.ephemeral
@@ -66,6 +79,81 @@ final class MiniCPMOCRTests: XCTestCase {
         } catch { XCTAssertEqual(error.localizedDescription, MiniCPMError.imageTooLarge.localizedDescription) }
     }
 
+    func testOXRMultipartRequestNeedsNoKeyAndKeepsModelBestCredentialsLocal() async throws {
+        let client = client { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://free-oxr.somark.cn/api/v1/parse/sync")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertTrue(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+            let data = try XCTUnwrap(request.httpBody ?? Self.body(from: request.httpBodyStream))
+            let body = try XCTUnwrap(String(data: data, encoding: .utf8))
+            XCTAssertTrue(body.contains("name=\"api_key\"\r\n\r\ndummy"))
+            XCTAssertTrue(body.contains("name=\"output_formats\"\r\n\r\nmarkdown"))
+            XCTAssertTrue(body.contains("name=\"output_formats\"\r\n\r\njson"))
+            XCTAssertTrue(body.contains("\"keep_header_footer\":true"))
+            XCTAssertTrue(body.contains("\"cs\":\"image\""))
+            XCTAssertFalse(body.contains("modelbest-private-key"))
+            return (200, try Self.oxrResponse())
+        }
+        let result = try await client.recognize(image: Data([1, 2, 3]), region: .oxrChina, apiKey: "modelbest-private-key")
+        XCTAssertTrue(result.isValid)
+        XCTAssertEqual(result.region.modelID, "OXR-1.0")
+        XCTAssertEqual(result.markdown, "OXR_RESULT")
+        XCTAssertEqual(result.blocks.first?.format, "text")
+        XCTAssertEqual(result.warnings, ["Test service notice"])
+        XCTAssertNil(result.totalTokens)
+    }
+
+    func testOXRRejectsApplicationErrorsInvalidCoordinatesAndRateLimits() async throws {
+        for (status, response, expected) in [
+            (200, Data("{\"code\":1137,\"message\":\"failed\"}".utf8), MiniCPMError.server),
+            (200, try Self.oxrResponse(width: 10), .invalidResponse),
+            (429, Data("{}".utf8), .rateLimited),
+        ] {
+            let client = client { request in
+                XCTAssertEqual(request.url?.host, "free-oxr.somark.ai")
+                return (status, response)
+            }
+            do {
+                _ = try await client.recognize(image: Data([1]), region: .oxrGlobal, apiKey: "")
+                XCTFail("Invalid OXR response must not enter storage")
+            } catch { XCTAssertEqual(error.localizedDescription, expected.localizedDescription) }
+        }
+    }
+
+    @MainActor
+    func testOXRPicturePathsBecomeEmbeddedCropsWithoutFetchingAssets() async throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 600)).image { context in
+            UIColor.systemGreen.setFill(); context.fill(CGRect(x: 0, y: 0, width: 1200, height: 600))
+        }
+        let client = client { _ in (200, try Self.oxrResponse(picture: true)) }
+        let result = try await client.recognize(image: try XCTUnwrap(image.jpegData(compressionQuality: 0.8)),
+                                                region: .oxrChina, apiKey: "")
+        XCTAssertTrue(result.markdown.hasPrefix("![](data:image/jpeg;base64,"))
+        XCTAssertFalse(result.markdown.contains("outputs/page"))
+        XCTAssertEqual(result.blocks.first?.content, result.markdown)
+        XCTAssertTrue(result.isValid)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).html")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await CloudOCRExporter.write([CloudOCRExportPage(pageNumber: 1, result: result)],
+                                        title: "OXR picture", format: .html, to: url)
+        let html = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(html.contains("<img src=\"data:image/jpeg;base64,"))
+        XCTAssertFalse(html.contains("outputs/page"))
+        XCTAssertFalse(html.contains("<script"))
+    }
+
+    func testOXRJSONExportReportsActualModelAndRetainsNotices() async throws {
+        let client = client { _ in (200, try Self.oxrResponse()) }
+        let result = try await client.recognize(image: Data([1]), region: .oxrChina, apiKey: "")
+        let pages = [CloudOCRExportPage(pageNumber: 1, result: result)]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await CloudOCRExporter.write(pages, title: "OXR", format: .json, to: url)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(json["model"] as? String, "OXR-1.0")
+        XCTAssertTrue(CloudOCRExporter.markdown(pages).contains("> Test service notice\n\nOXR_RESULT"))
+    }
+
     @MainActor
     func testDefaultSettingsAndMissingConsentPreventUploads() throws {
         let fixture = try makeLibrary(client { _ in XCTFail("Upload without consent"); return (200, Data()) })
@@ -104,6 +192,70 @@ final class MiniCPMOCRTests: XCTestCase {
         settings.region = .china
         XCTAssertFalse(settings.uploadAuthorized)
         XCTAssertEqual(settings.apiKey(), "china-test-key")
+        settings.authorizeUploads()
+        settings.region = .oxrChina
+        XCTAssertFalse(settings.uploadAuthorized)
+        XCTAssertTrue(settings.isReady)
+        XCTAssertNil(settings.apiKey())
+        settings.region = .china
+        XCTAssertEqual(settings.apiKey(), "china-test-key")
+    }
+
+    @MainActor
+    func testBothEnginesKeepIndependentResultsAcrossBackupAndRestore() async throws {
+        let fixture = try makeLibrary(client { request in
+            if request.url?.host?.contains("somark") == true { return (200, try Self.oxrResponse()) }
+            return (200, try Self.response())
+        })
+        defer { fixture.clean() }
+        fixture.settings.authorizeUploads()
+        try fixture.library.enhancePages([fixture.page.id])
+        try await waitForCloud(fixture.library)
+        let original = try XCTUnwrap(fixture.library.activePages.first?.enhancedOCR)
+        fixture.library.updateRecognizedText("Manual correction", for: fixture.page.id)
+        fixture.settings.region = .oxrChina
+        XCTAssertThrowsError(try fixture.library.enhancePages([fixture.page.id]))
+        fixture.settings.authorizeUploads()
+        try fixture.library.enhancePages([fixture.page.id])
+        try await waitForCloud(fixture.library)
+        let page = try XCTUnwrap(fixture.library.activePages.first)
+        XCTAssertEqual(page.enhancedOCR, original)
+        XCTAssertEqual(page.oxrOCR?.markdown, "OXR_RESULT")
+        XCTAssertEqual(page.recognizedText, "Manual correction")
+        let reloaded = ScanLibrary(baseURL: fixture.base)
+        XCTAssertEqual(reloaded.activePages.first?.oxrOCR, page.oxrOCR)
+        let documentID = try XCTUnwrap(fixture.library.activeDocumentID)
+        let backup = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+            fixture.library.enqueueDocumentBackup(documentID: documentID) { continuation.resume(with: $0) }
+        }
+        defer { try? FileManager.default.removeItem(at: backup) }
+        let restoredID = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UUID, Error>) in
+            fixture.library.enqueueRestoreBackup(from: backup) { continuation.resume(with: $0) }
+        }
+        let restored = try XCTUnwrap(fixture.library.documents.first { $0.id == restoredID }?.pages.first)
+        XCTAssertEqual(restored.enhancedOCR, original)
+        XCTAssertEqual(restored.oxrOCR, page.oxrOCR)
+        XCTAssertEqual(restored.recognizedText, "Manual correction")
+    }
+
+    @MainActor
+    func testSwitchingEngineCancelsQueueAndRejectsLateResults() async throws {
+        let started = expectation(description: "request started")
+        let fixture = try makeLibrary(client { _ in
+            started.fulfill()
+            Thread.sleep(forTimeInterval: 0.3)
+            return (200, try Self.response())
+        })
+        defer { fixture.clean() }
+        fixture.settings.authorizeUploads()
+        try fixture.library.enhancePages([fixture.page.id])
+        await fulfillment(of: [started], timeout: 5)
+        fixture.settings.region = .oxrChina
+        XCTAssertEqual(fixture.library.pendingCloudOCRCount, 0)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(fixture.library.activePages.first?.enhancedOCR)
+        XCTAssertNil(fixture.library.activePages.first?.oxrOCR)
+        XCTAssertFalse(fixture.settings.uploadAuthorized)
     }
 
     @MainActor
@@ -184,7 +336,7 @@ final class MiniCPMOCRTests: XCTestCase {
 
     @MainActor
     func testExportedHTMLFileHasVisibleContentWithJavaScriptDisabled() async throws {
-        let result = Self.exportResult("# Static export\n\n<table><tr><th>Item</th><th>Value</th></tr><tr><td>Test</td><td>123</td></tr></table>\n\n$$\\frac{1}{2}+x^2$$\n\n<script>window.injected=true</script>")
+        let result = Self.exportResult("# Static export\n\n<table><tr><th>Item</th><th>Value</th></tr><tr><td>Test</td><td>123</td></tr></table>\n\n$$\\frac{1}{2}+x^2$$\n\n$$\\ce{2H2 + O2 -> 2H2O}$$\n\n<script>window.injected=true</script>")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).html")
         defer { if FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.removeItem(at: url) } }
         try await CloudOCRExporter.write([CloudOCRExportPage(pageNumber: 1, result: result)], title: "Static", format: .html, to: url)
@@ -207,7 +359,7 @@ final class MiniCPMOCRTests: XCTestCase {
         view.loadFileURL(url, allowingReadAccessTo: url)
         var loaded = false
         for _ in 0..<160 {
-            if (try? await view.evaluateJavaScript("document.readyState === 'complete' && document.querySelectorAll('.katex').length === 1")) as? Bool == true {
+            if (try? await view.evaluateJavaScript("document.readyState === 'complete' && document.querySelectorAll('.katex').length === 2")) as? Bool == true {
                 loaded = true; break
             }
             try await Task.sleep(for: .milliseconds(100))
@@ -215,6 +367,8 @@ final class MiniCPMOCRTests: XCTestCase {
         XCTAssertTrue(loaded)
         let tableCount = try await view.evaluateJavaScript("document.querySelectorAll('table').length") as? Int
         XCTAssertEqual(tableCount, 1)
+        let formulaErrors = try await view.evaluateJavaScript("document.querySelectorAll('.katex-error').length") as? Int
+        XCTAssertEqual(formulaErrors, 0)
         var snapshot = try await view.takeSnapshot(configuration: nil)
         for _ in 0..<30 {
             if Self.hasVisiblePreview(snapshot) { break }
@@ -363,7 +517,7 @@ final class MiniCPMOCRTests: XCTestCase {
         let page: ScanPage
         func clean() {
             library.cancelCloudOCR()
-            try? settings.saveAPIKey("")
+            for region in MiniCPMRegion.allCases { try? settings.saveAPIKey("", for: region) }
             UserDefaults.standard.removePersistentDomain(forName: defaultsName)
             try? FileManager.default.removeItem(at: base)
         }

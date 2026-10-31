@@ -1,19 +1,36 @@
 import Combine
 import Foundation
+import ImageIO
 import Security
+import UIKit
 
 enum MiniCPMRegion: String, Codable, CaseIterable, Identifiable, Sendable {
-    case china, global
+    case china, global, oxrChina, oxrGlobal
 
     var id: String { rawValue }
-    var title: String { self == .china ? "国内站" : "国际站" }
+    var isOXR: Bool { self == .oxrChina || self == .oxrGlobal }
+    var modelName: String { isOXR ? "SoMark OXR 1.0" : "MiniCPM-OCR 1.0" }
+    var modelID: String { isOXR ? "OXR-1.0" : "MiniCPM-OCR-1.0" }
+    var provider: String { isOXR ? "SoMark OXR" : "ModelBest" }
+    var title: String {
+        let location = self == .china || self == .oxrChina ? "国内站" : "国际站"
+        return "\(isOXR ? "OXR 免费体验" : "MiniCPM") · \(location)"
+    }
     var apiURL: URL {
-        URL(string: self == .china ? "https://api.modelbest.cn/v1/document-parse" :
-            "https://api.modelbest.ai/v1/document-parse")!
+        switch self {
+        case .china: URL(string: "https://api.modelbest.cn/v1/document-parse")!
+        case .global: URL(string: "https://api.modelbest.ai/v1/document-parse")!
+        case .oxrChina: URL(string: "https://free-oxr.somark.cn/api/v1/parse/sync")!
+        case .oxrGlobal: URL(string: "https://free-oxr.somark.ai/api/v1/parse/sync")!
+        }
     }
     var keysURL: URL {
         URL(string: self == .china ? "https://platform.modelbest.cn/console/keys" :
             "https://platform.modelbest.ai/console/keys")!
+    }
+    var documentationURL: URL {
+        isOXR ? URL(string: "https://github.com/SoMarkAI/OXR/blob/main/README_CN.md#free-api")! :
+            URL(string: "https://platform.modelbest.cn/console/docs/token-usage")!
     }
 }
 
@@ -30,6 +47,7 @@ final class CloudOCRSettings: ObservableObject {
     }
     @Published private(set) var uploadAuthorized: Bool
     @Published private(set) var credentialRevision = 0
+    var isReady: Bool { region.isOXR || apiKey() != nil }
     private let defaults: UserDefaults
     private let keychainService: String
 
@@ -96,6 +114,7 @@ struct MiniCPMBlock: Codable, Equatable, Sendable {
     let content: String
     let bbox: [Double]
     let status: String
+    var format: String? = nil
 }
 
 struct MiniCPMResult: Codable, Equatable, Sendable {
@@ -107,18 +126,21 @@ struct MiniCPMResult: Codable, Equatable, Sendable {
     let rotationAngle: Double
     let blocks: [MiniCPMBlock]
     let totalTokens: Int?
+    var warnings: [String]? = nil
 
     var failedBlockCount: Int { blocks.filter { $0.status == "failed" }.count }
     var hasContent: Bool { !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var isValid: Bool {
         guard markdown.utf8.count <= 2_000_000, blocks.count <= 5000,
+              (warnings?.count ?? 0) <= 100, warnings?.allSatisfy({ $0.utf8.count <= 2000 }) ?? true,
               (1...100000).contains(imageWidth), (1...100000).contains(imageHeight),
               rotationAngle.isFinite, abs(rotationAngle) <= 360,
               totalTokens.map({ (0...100_000_000).contains($0) }) ?? true,
               blocks.reduce(0, { $0 + $1.content.utf8.count }) <= 4_000_000 else { return false }
         return blocks.allSatisfy { block in
             block.order >= 0 && block.label.utf8.count <= 100 && block.content.utf8.count <= 1_000_000 &&
+                (block.format?.utf8.count ?? 0) <= 100 &&
                 ["ok", "failed", "skipped_no_vlm", "skipped_seal"].contains(block.status) &&
                 block.bbox.count == 4 && block.bbox.allSatisfy(\.isFinite) &&
                 block.bbox[0] >= -1 && block.bbox[1] >= -1 &&
@@ -149,14 +171,14 @@ enum MiniCPMError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .consentRequired: "请先允许将所选扫描页发送至 ModelBest。"
+        case .consentRequired: "请先允许将所选扫描页发送至当前识别服务。"
         case .missingKey: "请先在增强识别设置中保存当前站点的 API Key。"
         case .invalidKey: "API Key 格式不正确。"
         case .keychain: "无法保存 API Key，请解锁手机后重试。"
         case .imageTooLarge: "此页图片超过 20 MiB，请缩小图片后重试。"
         case .invalidResponse: "云端返回的文档结果不完整或格式无效，请重试。"
         case .unauthorized: "API Key 无效或无模型权限，请检查所选站点与密钥。"
-        case .quota: "云端额度不可用，请检查 ModelBest 账号。"
+        case .quota: "云端额度不可用，请检查当前识别服务。"
         case .rateLimited: "云端请求受限，请稍后重试。"
         case .server: "云端服务暂不可用，请稍后重试。"
         case .queueFull: "增强识别最多排队 100 页，请等待或分批提交。"
@@ -191,9 +213,10 @@ struct MiniCPMClient: Sendable {
     }
 
     func recognize(image: Data, region: MiniCPMRegion, apiKey: String) async throws -> MiniCPMResult {
-        guard !apiKey.isEmpty else { throw MiniCPMError.missingKey }
+        guard region.isOXR || !apiKey.isEmpty else { throw MiniCPMError.missingKey }
         guard !image.isEmpty, image.count <= Self.maximumImageBytes else { throw MiniCPMError.imageTooLarge }
         try Task.checkCancellation()
+        if region.isOXR { return try await recognizeOXR(image: image, region: region) }
         var request = URLRequest(url: region.apiURL)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -220,6 +243,131 @@ struct MiniCPMClient: Sendable {
             blocks: responseBody.ocr.blocks, totalTokens: responseBody.usage?.total_tokens)
         guard result.isValid else { throw MiniCPMError.invalidResponse }
         return result
+    }
+
+    private func recognizeOXR(image: Data, region: MiniCPMRegion) async throws -> MiniCPMResult {
+        let boundary = "PageFlow-\(UUID().uuidString)"
+        var body = Data()
+        func field(_ name: String, _ value: String) {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
+        }
+        field("api_key", "dummy")
+        field("output_formats", "markdown")
+        field("output_formats", "json")
+        field("feature_config", "{\"keep_header_footer\":true}")
+        field("element_formats", "{\"image\":\"base64\",\"formula\":\"latex\",\"table\":\"html\",\"cs\":\"image\"}")
+        let png = image.starts(with: [0x89, 0x50, 0x4E, 0x47])
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"page.\(png ? "png" : "jpg")\"\r\nContent-Type: image/\(png ? "png" : "jpeg")\r\n\r\n".utf8))
+        body.append(image)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        var request = URLRequest(url: region.apiURL)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 120
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw MiniCPMError.invalidResponse }
+        switch http.statusCode {
+        case 200: break
+        case 401, 403: throw MiniCPMError.unauthorized
+        case 402: throw MiniCPMError.quota
+        case 429: throw MiniCPMError.rateLimited
+        default: throw MiniCPMError.server
+        }
+        guard data.count <= 12 * 1024 * 1024 else { throw MiniCPMError.invalidResponse }
+        let envelope: OXRResponse
+        do { envelope = try JSONDecoder().decode(OXRResponse.self, from: data) }
+        catch { throw MiniCPMError.invalidResponse }
+        guard envelope.code == 0 else { throw MiniCPMError.server }
+        guard envelope.data?.error == nil, let outputs = envelope.data?.result?.outputs,
+              outputs.json.pages.count == 1, let page = outputs.json.pages.first else {
+            throw MiniCPMError.invalidResponse
+        }
+        let blocks = page.blocks.map { block in
+            MiniCPMBlock(order: block.idx, label: block.type, content: block.content,
+                         bbox: block.bbox, status: "ok", format: block.format)
+        }
+        let result = MiniCPMResult(recognizedAt: Date(), region: region, markdown: outputs.markdown,
+                                  imageWidth: page.page_size.w, imageHeight: page.page_size.h,
+                                  rotationAngle: 0, blocks: blocks, totalTokens: nil, warnings: envelope.warnings)
+        guard result.isValid else { throw MiniCPMError.invalidResponse }
+        let portable = try await Task.detached(priority: .utility) {
+            try Self.embedOXRPictures(in: result, image: image)
+        }.value
+        try Task.checkCancellation()
+        return portable
+    }
+
+    private static func embedOXRPictures(in result: MiniCPMResult, image: Data) throws -> MiniCPMResult {
+        guard result.blocks.contains(where: { ["Picture", "Chemical Structure"].contains($0.label) }) else { return result }
+        guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+              let preview = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1600,
+              ] as CFDictionary) else { throw MiniCPMError.invalidResponse }
+        var markdown = result.markdown
+        var blocks = result.blocks
+        // Some OXR servers return local asset paths; embed crops from the retained input instead.
+        for index in blocks.indices where ["Picture", "Chemical Structure"].contains(blocks[index].label) {
+            try Task.checkCancellation()
+            let block = blocks[index]
+            let sx = Double(preview.width) / Double(result.imageWidth)
+            let sy = Double(preview.height) / Double(result.imageHeight)
+            let box = CGRect(x: block.bbox[0] * sx, y: block.bbox[1] * sy,
+                             width: (block.bbox[2] - block.bbox[0]) * sx,
+                             height: (block.bbox[3] - block.bbox[1]) * sy).integral
+                .intersection(CGRect(x: 0, y: 0, width: preview.width, height: preview.height))
+            let original = block.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !box.isNull, box.width > 0, box.height > 0, !original.isEmpty,
+                  markdown.contains(original), let crop = preview.cropping(to: box),
+                  let data = UIImage(cgImage: crop).jpegData(compressionQuality: 0.8) else {
+                throw MiniCPMError.invalidResponse
+            }
+            let content = "![](data:image/jpeg;base64,\(data.base64EncodedString()))"
+            markdown = markdown.replacingOccurrences(of: original, with: content)
+            blocks[index] = MiniCPMBlock(order: block.order, label: block.label, content: content,
+                                        bbox: block.bbox, status: block.status, format: "markdown")
+        }
+        let portable = MiniCPMResult(recognizedAt: result.recognizedAt, region: result.region, markdown: markdown,
+                                    imageWidth: result.imageWidth, imageHeight: result.imageHeight,
+                                    rotationAngle: result.rotationAngle, blocks: blocks,
+                                    totalTokens: result.totalTokens, warnings: result.warnings)
+        guard portable.isValid else { throw MiniCPMError.invalidResponse }
+        return portable
+    }
+
+    private struct OXRResponse: Decodable {
+        struct Payload: Decodable {
+            struct Result: Decodable {
+                struct Outputs: Decodable {
+                    struct Layout: Decodable {
+                        struct Page: Decodable {
+                            struct Size: Decodable { let w: Int; let h: Int }
+                            struct Block: Decodable {
+                                let idx: Int
+                                let type: String
+                                let bbox: [Double]
+                                let content: String
+                                let format: String
+                            }
+                            let page_size: Size
+                            let blocks: [Block]
+                        }
+                        let pages: [Page]
+                    }
+                    let markdown: String
+                    let json: Layout
+                }
+                let outputs: Outputs
+            }
+            let error: String?
+            let result: Result?
+        }
+        let code: Int
+        let data: Payload?
+        let warnings: [String]?
     }
 
     private struct Request: Encodable {

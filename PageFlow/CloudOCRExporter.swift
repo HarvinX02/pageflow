@@ -23,9 +23,16 @@ struct CloudOCRExportPage: Codable, Equatable, Sendable {
 
 enum CloudOCRExporter {
     private struct Document: Encodable {
-        let model = "MiniCPM-OCR-1.0"
+        let model: String
         let title: String
         let pages: [CloudOCRExportPage]
+
+        init(title: String, pages: [CloudOCRExportPage]) {
+            self.title = title
+            self.pages = pages
+            let models = Set(pages.map { $0.result.region.modelID })
+            model = models.count == 1 ? (models.first ?? "unknown") : "mixed"
+        }
     }
 
     static func write(_ pages: [CloudOCRExportPage], title: String,
@@ -54,7 +61,8 @@ enum CloudOCRExporter {
         pages.map { page in
             let heading = pages.count > 1 ? "## 第 \(page.pageNumber) 页\n\n" : ""
             let warning = page.result.failedBlockCount > 0 ? "> 部分区域识别失败，请对照原图。\n\n" : ""
-            return heading + warning + page.result.markdown
+            let notices = (page.result.warnings ?? []).map { "> " + $0.replacingOccurrences(of: "\n", with: " ") + "\n\n" }.joined()
+            return heading + warning + notices + page.result.markdown
         }.joined(separator: "\n\n---\n\n")
     }
 
@@ -79,7 +87,7 @@ enum CloudOCRExporter {
         section{max-width:900px;margin:0 auto 32px;break-after:page}h2{font-size:16px;color:#59616a;margin:0 0 18px}p{overflow-wrap:anywhere}
         .document-body{overflow-x:auto}table{border-collapse:collapse;max-width:100%;margin:12px 0}td,th{border:1px solid #b9c0c8;padding:6px 10px;overflow-wrap:anywhere}
         th{background:#eef3f0}pre{white-space:pre-wrap;overflow-wrap:anywhere}img,svg{max-width:100%}.katex-display{overflow-x:auto;overflow-y:hidden;padding:6px 0}.warning{color:#a53a26;font-size:14px}
-        @media print{body{padding:0}section{max-width:none;margin:0;break-after:page}.document-body{overflow:visible}thead{display:table-header-group}tr,pre,.katex-display{break-inside:avoid}section:last-child{break-after:auto}}
+        @media print{body{padding:0}section{max-width:none;margin:0;break-after:page}.document-body{overflow:visible}thead{display:table-header-group}tr,pre,.katex-display{break-inside:avoid}img{max-height:770px;object-fit:contain;break-inside:avoid}section:last-child{break-after:auto}}
         </style></head><body><main id="content"></main>
         <script type="application/json" id="ocr-data">\(payload)</script><script>\(script)</script>
         </body></html>
@@ -158,6 +166,7 @@ private enum CloudOCRRenderer {
                 (async () => {
                     document.body.getBoundingClientRect();
                     await document.fonts.ready;
+                    await Promise.all(Array.from(document.images, image => image.decode()));
                     document.body.getBoundingClientRect();
                 })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('Layout timeout')), 15000))

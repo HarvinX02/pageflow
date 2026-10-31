@@ -15,9 +15,12 @@ test('portable document renders formulas and tables without executing document m
   const markdown = '# 增强识别样本\n\n中文、数字与符号：123.45，+ − = %。\n\n'
     + '<table><tr><th>项目</th><th>金额</th></tr><tr><td>扫描样本 $a_1$</td><td>123.45</td></tr></table>\n\n'
     + '$$\\frac{1}{2} + x^2 = \\sum_{i=1}^{n} i$$\n\n'
+    + '$$\\ce{2H2 + O2 -> 2H2O}$$\n\n'
+    + '![](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAABICAYAAAA+hf0SAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAGxSURBVHhe7dLhUcQwDAVhiqAOKqAPiqJFern7z2zOSSTbAu038xqQ9u2h1gygOQNozgCaM4DmDKA5A2jOAJobBvDx/fWnpmsMoDkDaM4AmjOA5gygOQNozgCS/bx/Xt5OBpCAnnp3qxlAED0xupUM4CZ6XPZWMIAb6FmzNpsBXEAPWrVZDOAkesrqzWAAJ9FDVm8GAziBnrFr2QxggJ6we5kMYIAesHuZDOAFOn6VZTGAA3T0astgAAfo4NWWwQAO0MGrLYMBADp21UUZAKBDV12UAQA6dNVFGQCgQ1ddlAEAOnTVRRkAoENXXZQB/EJHrrwoAwB06KqLMgBAh666KAMAdOiqizIAQIeuuigDAHToqosyAECHrrooAzhAx662DAZwgA5ebRkM4AAdvNoyGMALdPQqy2IAA3T83ctkAAP0gN3LZAAn0BN2LZsBnETPWL0ZDOAkesjqzWAAF9BTVm0WA7iBHjRrsxnATfSs7K1gAEH0uOhWMoAE9MS7W80AktFTR9vJAJozgOYMoDkDaM4AmjOA5oYB6H8zgOYMoDkDaM4AmjOA5gygOQNo7fF4ApHbPg2HjXtUAAAAAElFTkSuQmCC)\n\n'
+    + '<img src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=">\n\n'
     + '<script>window.injected=true</script><img src="https://invalid.example/leak" onerror="window.injected=true">'
     + '<div style="position:fixed;inset:0" onclick="window.injected=true">普通内容</div>';
-  const payload = JSON.stringify({ title: 'Preview', pages: [{ pageNumber: 1, result: { markdown, blocks: [] } }] })
+  const payload = JSON.stringify({ title: 'Preview', pages: [{ pageNumber: 1, result: { markdown, blocks: [], warnings: ['Service notice'] } }] })
     .replaceAll('<', '\\u003c').replaceAll('>', '\\u003e').replaceAll('&', '\\u0026');
   const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';font-src data:;img-src data:;connect-src 'none';base-uri 'none';form-action 'none'">
@@ -36,9 +39,13 @@ test('portable document renders formulas and tables without executing document m
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.locator('table').count(), 1);
       assert.equal(await page.locator('td').count(), 2);
-      assert.equal(await page.locator('.katex').count(), 2);
+      assert.equal(await page.locator('.katex').count(), 3);
+      assert.equal(await page.locator('.katex-error').count(), 0);
+      assert.equal(await page.locator('#content img').count(), 1);
+      assert.equal(await page.locator('#content img').evaluate((image) => image.complete && image.naturalWidth === 128 && image.naturalHeight === 72), true);
+      assert.equal(await page.locator('.warning').innerText(), 'Service notice');
       assert.equal(await page.evaluate(() => window.injected === true), false);
-      assert.equal(await page.locator('#content [onclick], #content img, #content script').count(), 0);
+      assert.equal(await page.locator('#content [onclick], #content script').count(), 0);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       assert.deepEqual(externalRequests, []);
       await page.screenshot({ path: path.join(directory, 'test-results', `preview-${viewport.width}.png`), fullPage: true });

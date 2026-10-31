@@ -9,6 +9,14 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. Capture, default Vision OCR, and duplicate decisions run on-device. Optional MiniCPM cloud enhancement requires a user-provided API key and explicit upload consent, with table/formula previews, PDF viewing/sharing, and static HTML, Markdown, and JSON exports.
 
+## November 1, 2026: direct iPhone access to SoMark OXR
+
+Enhancement now offers OXR Free Preview with China/global endpoints. The iPhone calls SoMark's official HTTPS API directly, without a computer, model deployment, registration, or API key. MiniCPM remains available; both engines retain independent results for the same page, with PDF, static HTML, Markdown, and JSON exports. Changing services cancels the old queue, disables automatic uploads, and requires new consent. Manual corrections remain independent, and both results survive backup/restore.
+
+When OXR figure or chemical-structure output references a server-local asset path, the app embeds a JPEG crop from the retained input using the returned coordinates. Rendering supports embedded PNG/JPEG and mhchem equations while blocking remote images and SVG data URLs. Chemical structures are retained as pictures, without editable molecular structures or SMILES output in this integration. The official free API can queue, throttle, or stop and has no stability guarantee; it is labeled Free Preview.
+
+A synthetic 1200×800 image returned HTTP 200 with text, a table, and coordinates from the China endpoint; no personal scans were uploaded. Six XCTest cases were added, and portrait/landscape browser checks passed. The iOS build/upload result will be recorded after verification. See the [integration and capability comparison](docs/OXR_INTEGRATION_AND_COMPARISON.md) for published scores and license limitations.
+
 ## October 30, 2026: MiniCPM cloud document enhancement
 
 ### Export correction: static HTML, matching Markdown source, and PDF viewing

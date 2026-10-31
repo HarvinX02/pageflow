@@ -1,3 +1,4 @@
+import Combine
 import CoreText
 import ImageIO
 import SwiftUI
@@ -18,13 +19,22 @@ struct ScanPage: Identifiable, Codable, Equatable, Sendable {
     var imageFilter: PageImageFilter? = nil
     var layoutTextEdited: Bool? = nil
     var enhancedOCR: MiniCPMResult? = nil
+    var oxrOCR: MiniCPMResult? = nil
+
+    func enhancement(for region: MiniCPMRegion) -> MiniCPMResult? {
+        region.isOXR ? oxrOCR : enhancedOCR
+    }
+
+    mutating func setEnhancement(_ result: MiniCPMResult?, for region: MiniCPMRegion) {
+        if region.isOXR { oxrOCR = result } else { enhancedOCR = result }
+    }
 
     init(id: UUID, capturedAt: Date, imageFileName: String, recognizedText: String?,
          analysis: OCRPageAnalysis? = nil, isTextManuallyEdited: Bool = false,
          autoReviewPending: Bool = false, sourceImageFileName: String? = nil,
          cropCorners: [PagePoint]? = nil, rotationQuarterTurns: Int? = nil,
          imageFilter: PageImageFilter? = nil, layoutTextEdited: Bool? = nil,
-         enhancedOCR: MiniCPMResult? = nil) {
+         enhancedOCR: MiniCPMResult? = nil, oxrOCR: MiniCPMResult? = nil) {
         self.id = id
         self.capturedAt = capturedAt
         self.imageFileName = imageFileName
@@ -38,13 +48,14 @@ struct ScanPage: Identifiable, Codable, Equatable, Sendable {
         self.imageFilter = imageFilter
         self.layoutTextEdited = layoutTextEdited
         self.enhancedOCR = enhancedOCR
+        self.oxrOCR = oxrOCR
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, capturedAt, imageFileName, recognizedText, analysis
         case isTextManuallyEdited, autoReviewPending
         case sourceImageFileName, cropCorners, rotationQuarterTurns, imageFilter, layoutTextEdited
-        case enhancedOCR
+        case enhancedOCR, oxrOCR
     }
 
     init(from decoder: Decoder) throws {
@@ -64,7 +75,9 @@ struct ScanPage: Identifiable, Codable, Equatable, Sendable {
         imageFilter = try values.decodeIfPresent(PageImageFilter.self, forKey: .imageFilter)
         layoutTextEdited = try values.decodeIfPresent(Bool.self, forKey: .layoutTextEdited)
         enhancedOCR = try values.decodeIfPresent(MiniCPMResult.self, forKey: .enhancedOCR)
-        if enhancedOCR?.isValid == false {
+        oxrOCR = try values.decodeIfPresent(MiniCPMResult.self, forKey: .oxrOCR)
+        if enhancedOCR?.isValid == false || enhancedOCR?.region.isOXR == true ||
+            oxrOCR?.isValid == false || oxrOCR?.region.isOXR == false {
             throw DecodingError.dataCorruptedError(forKey: .enhancedOCR, in: values,
                                                    debugDescription: "Invalid enhanced OCR result")
         }
@@ -236,6 +249,7 @@ final class ScanLibrary: ObservableObject {
     private var cloudRequest: Task<MiniCPMResult, Error>?
     private var activeCloudPageID: UUID?
     private var cloudTokens: [UUID: UUID] = [:]
+    private var cloudServiceObservation: AnyCancellable?
 
     init(baseURL: URL? = nil, cloudSettings: CloudOCRSettings? = nil,
          cloudClient: MiniCPMClient = MiniCPMClient()) {
@@ -377,6 +391,9 @@ final class ScanLibrary: ObservableObject {
         if !locked { queueIndexSave() }
         for page in documents.flatMap(\.pages) where page.recognizedText == nil {
             scheduleOCR(for: page)
+        }
+        cloudServiceObservation = self.cloudSettings.$region.removeDuplicates().dropFirst().sink { [weak self] _ in
+            self?.cancelCloudOCR()
         }
     }
 
@@ -994,7 +1011,7 @@ final class ScanLibrary: ObservableObject {
                      isTextManuallyEdited: page.isTextManuallyEdited, autoReviewPending: false,
                      sourceImageFileName: page.sourceImageFileName.flatMap { files[$0] }, cropCorners: page.cropCorners,
                      rotationQuarterTurns: page.rotationQuarterTurns, imageFilter: page.imageFilter,
-                     layoutTextEdited: page.layoutTextEdited, enhancedOCR: page.enhancedOCR)
+                     layoutTextEdited: page.layoutTextEdited, enhancedOCR: page.enhancedOCR, oxrOCR: page.oxrOCR)
         }
         let id = UUID()
         var order = (manifest.document.pageOrder ?? allPages.map(\.id)).compactMap { pageIDs[$0] }
@@ -1376,9 +1393,9 @@ final class ScanLibrary: ObservableObject {
     private func enqueueCloudOCR(_ pages: [ScanPage], replacingResults: Bool) throws {
         guard !persistenceLocked else { throw ScanLibraryError.libraryUnavailable }
         guard cloudSettings.uploadAuthorized else { throw MiniCPMError.consentRequired }
-        guard cloudSettings.apiKey()?.isEmpty == false else { throw MiniCPMError.missingKey }
+        guard cloudSettings.isReady else { throw MiniCPMError.missingKey }
         let candidates = pages.filter {
-            cloudOCRStates[$0.id]?.isPending != true && (replacingResults || $0.enhancedOCR == nil)
+            cloudOCRStates[$0.id]?.isPending != true && (replacingResults || $0.enhancement(for: cloudSettings.region) == nil)
         }
         guard pendingCloudOCRCount + candidates.count <= 100 else { throw MiniCPMError.queueFull }
         for page in candidates {
@@ -1392,7 +1409,8 @@ final class ScanLibrary: ObservableObject {
     }
 
     private func automaticallyEnhance(_ page: ScanPage) {
-        guard cloudSettings.automaticallyEnhance, cloudSettings.uploadAuthorized, page.enhancedOCR == nil else { return }
+        guard cloudSettings.automaticallyEnhance, cloudSettings.uploadAuthorized,
+              page.enhancement(for: cloudSettings.region) == nil else { return }
         do { try enqueueCloudOCR([page], replacingResults: false) }
         catch { cloudOCRStates[page.id] = .failed(error.localizedDescription) }
     }
@@ -1442,11 +1460,11 @@ final class ScanLibrary: ObservableObject {
               let doc = documents.firstIndex(where: { $0.pages.contains { $0.id == job.pageID } }),
               let page = documents[doc].pages.firstIndex(where: { $0.id == job.pageID }),
               documents[doc].pages[page].imageFileName == job.imageFileName else { return }
-        let previous = documents[doc].pages[page].enhancedOCR
-        documents[doc].pages[page].enhancedOCR = result
+        let previous = documents[doc].pages[page].enhancement(for: job.region)
+        documents[doc].pages[page].setEnhancement(result, for: job.region)
         do { try saveIndex() }
         catch {
-            documents[doc].pages[page].enhancedOCR = previous
+            documents[doc].pages[page].setEnhancement(previous, for: job.region)
             cloudOCRStates[job.pageID] = .failed("无法保存增强结果，请检查手机存储空间。")
         }
     }
@@ -1459,11 +1477,11 @@ final class ScanLibrary: ObservableObject {
         if let pageIDs, selected.count != pageIDs.count {
             completion(.failure(ScanLibraryError.invalidPageSelection)); return
         }
-        guard selected.allSatisfy({ $0.element.enhancedOCR != nil }) else {
+        guard selected.allSatisfy({ $0.element.enhancement(for: cloudSettings.region) != nil }) else {
             completion(.failure(MiniCPMError.incompleteDocument)); return
         }
         let pages = selected.compactMap { item -> CloudOCRExportPage? in
-            item.element.enhancedOCR.map { CloudOCRExportPage(pageNumber: item.offset + 1, result: $0) }
+            item.element.enhancement(for: cloudSettings.region).map { CloudOCRExportPage(pageNumber: item.offset + 1, result: $0) }
         }
         let destination = exportFileURL(for: document, extension: format.fileExtension)
         let title = document.title

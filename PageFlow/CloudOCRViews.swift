@@ -14,26 +14,29 @@ struct CloudOCRSettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("ModelBest") {
-                    Picker("服务站点", selection: $settings.region) {
+                Section("识别服务") {
+                    Picker("模型与站点", selection: $settings.region) {
                         ForEach(MiniCPMRegion.allCases) { Text($0.title).tag($0) }
                     }
                     .onChange(of: settings.region) { _, _ in
                         library.cancelCloudOCR()
                         keyDraft = ""
                     }
-                    LabeledContent("API Key", value: settings.apiKey() == nil ? "未配置" : "已保存")
-                    SecureField("输入当前站点的 API Key", text: $keyDraft)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("保存 API Key", systemImage: "key") {
-                        do { try settings.saveAPIKey(keyDraft); keyDraft = ""; message = "API Key 已保存。" }
-                        catch { message = error.localizedDescription }
+                    if !settings.region.isOXR {
+                        LabeledContent("API Key", value: settings.apiKey() == nil ? "未配置" : "已保存")
+                        SecureField("输入当前站点的 API Key", text: $keyDraft)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("保存 API Key", systemImage: "key") {
+                            do { try settings.saveAPIKey(keyDraft); keyDraft = ""; message = "API Key 已保存。" }
+                            catch { message = error.localizedDescription }
+                        }
+                        .disabled(keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Link(destination: settings.region.keysURL) { Label("获取 API Key", systemImage: "arrow.up.right.square") }
+                        if settings.apiKey() != nil {
+                            Button("移除 API Key", systemImage: "trash", role: .destructive) { showingDeleteKey = true }
+                        }
                     }
-                    .disabled(keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Link(destination: settings.region.keysURL) { Label("获取 API Key", systemImage: "arrow.up.right.square") }
-                    if settings.apiKey() != nil {
-                        Button("移除 API Key", systemImage: "trash", role: .destructive) { showingDeleteKey = true }
-                    }
+                    LabeledContent("识别模型", value: settings.region.modelName)
                 }
                 Section {
                     Toggle("允许上传扫描页", isOn: Binding(
@@ -43,15 +46,14 @@ struct CloudOCRSettingsView: View {
                             else { library.cancelCloudOCR(); settings.revokeUploads() }
                         }))
                     Toggle("新页面自动增强", isOn: $settings.automaticallyEnhance)
-                        .disabled(!settings.uploadAuthorized || settings.apiKey() == nil)
+                        .disabled(!settings.uploadAuthorized || !settings.isReady)
                 } footer: {
-                    Text("开启后，所选扫描图片将发送至 ModelBest 云端处理。API Key 仅保存在本机钥匙串，不参与备份和导出。")
+                    Text("开启后，所选扫描图片将发送至 \(settings.region.provider) 云端处理。切换服务须重新授权。")
                 }
                 Section {
-                    LabeledContent("识别模型", value: "MiniCPM-OCR 1.0")
-                    Link("价格与额度", destination: URL(string: "https://platform.modelbest.cn/console/docs/token-usage")!)
+                    Link(settings.region.isOXR ? "OXR 服务说明" : "价格与额度", destination: settings.region.documentationURL)
                 } footer: {
-                    Text("云端价格、额度及数据处理规则以服务提供方公布的条款为准。")
+                    Text(settings.region.isOXR ? "OXR 官方免费体验无需 API Key，可能排队、限流或停止服务，无稳定性保证。" : "API Key 仅保存在本机钥匙串。价格、额度及数据处理规则以服务提供方条款为准。")
                 }
                 Section {
                     NavigationLink("隐私说明") { CloudOCRPrivacyView() }
@@ -62,7 +64,7 @@ struct CloudOCRSettingsView: View {
             .alert("允许发送扫描图片？", isPresented: $showingConsent) {
                 Button("允许") { settings.authorizeUploads() }
                 Button("取消", role: .cancel) {}
-            } message: { Text("增强识别会把扫描图片发送至所选 ModelBest 站点，文档内容将离开本机。") }
+            } message: { Text("增强识别会把扫描图片发送至 \(settings.region.title)（\(settings.region.apiURL.host ?? "")），文档内容将离开本机。") }
             .confirmationDialog("移除当前站点的 API Key？", isPresented: $showingDeleteKey) {
                 Button("移除", role: .destructive) {
                     do { library.cancelCloudOCR(); try settings.saveAPIKey(""); settings.automaticallyEnhance = false }
@@ -88,13 +90,13 @@ struct CloudOCRRequestButton: View {
 
     var body: some View {
         Button(title, systemImage: "cloud") {
-            if settings.apiKey() == nil { showingSettings = true }
+            if !settings.isReady { showingSettings = true }
             else if !settings.uploadAuthorized { showingConsent = true }
             else { submit() }
         }
         .disabled(pageIDs.isEmpty)
         .sheet(isPresented: $showingSettings) { CloudOCRSettingsView() }
-        .alert("将 \(pageIDs.count) 页发送至 ModelBest？", isPresented: $showingConsent) {
+        .alert("将 \(pageIDs.count) 页发送至 \(settings.region.provider)？", isPresented: $showingConsent) {
             Button("允许并识别") { settings.authorizeUploads(); submit() }
             Button("取消", role: .cancel) {}
         } message: {
@@ -114,6 +116,7 @@ struct CloudOCRRequestButton: View {
 
 struct CloudOCRDocumentView: View {
     @EnvironmentObject private var library: ScanLibrary
+    @EnvironmentObject private var settings: CloudOCRSettings
     @Environment(\.dismiss) private var dismiss
     @State private var showingSettings = false
 
@@ -121,8 +124,11 @@ struct CloudOCRDocumentView: View {
         NavigationStack {
             List {
                 Section {
+                    Picker("识别服务", selection: $settings.region) {
+                        ForEach(MiniCPMRegion.allCases) { Text($0.title).tag($0) }
+                    }
                     CloudOCRRequestButton(pageIDs: Set(library.activePages.filter {
-                        $0.enhancedOCR == nil && library.cloudOCRStates[$0.id]?.isPending != true
+                        $0.enhancement(for: settings.region) == nil && library.cloudOCRStates[$0.id]?.isPending != true
                     }.map(\.id)), title: "识别未完成的页面")
                     if library.pendingCloudOCRCount > 0 {
                         Button("取消增强识别", systemImage: "xmark.circle", role: .destructive) { library.cancelCloudOCR() }
@@ -138,7 +144,7 @@ struct CloudOCRDocumentView: View {
                                 PageThumbnail(page: page, size: CGSize(width: 44, height: 58))
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("第 \(index + 1) 页")
-                                    Text(library.cloudOCRStates[page.id]?.title ?? (page.enhancedOCR == nil ? "未增强" : "增强结果已保存"))
+                                    Text(library.cloudOCRStates[page.id]?.title ?? (page.enhancement(for: settings.region) == nil ? "未增强" : "\(settings.region.modelName) · 已保存"))
                                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                                 }
                                 if library.cloudOCRStates[page.id]?.isPending == true { ProgressView() }
@@ -163,6 +169,7 @@ struct CloudOCRDocumentView: View {
 
 struct CloudOCRPagePanel: View {
     @EnvironmentObject private var library: ScanLibrary
+    @EnvironmentObject private var settings: CloudOCRSettings
     let pageID: UUID
     @State private var displayMode = 0
     @State private var html: String?
@@ -171,11 +178,15 @@ struct CloudOCRPagePanel: View {
     @State private var pdfError: String?
     private var page: ScanPage? { library.activePages.first { $0.id == pageID } }
     private var state: CloudOCRState? { library.cloudOCRStates[pageID] }
+    private var result: MiniCPMResult? { page?.enhancement(for: settings.region) }
 
     var body: some View {
         VStack(spacing: 0) {
+            Picker("识别服务", selection: $settings.region) {
+                ForEach(MiniCPMRegion.allCases) { Text($0.title).tag($0) }
+            }.padding(.horizontal, 16)
             HStack {
-                CloudOCRRequestButton(pageIDs: [pageID], title: page?.enhancedOCR == nil ? "增强识别" : "重新增强",
+                CloudOCRRequestButton(pageIDs: [pageID], title: result == nil ? "增强识别" : "重新增强",
                                       replacingResults: true)
                     .disabled(state?.isPending == true || page == nil)
                 Spacer()
@@ -192,13 +203,16 @@ struct CloudOCRPagePanel: View {
                     Spacer()
                 }.padding(.horizontal, 16).padding(.bottom, 10)
             }
-            if let result = page?.enhancedOCR {
+            if let result {
                 Picker("增强结果", selection: $displayMode) {
                     Text("文档").tag(0); Text("PDF").tag(1); Text("源码").tag(2)
                 }.pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, 10)
                 if result.failedBlockCount > 0 {
                     Label("\(result.failedBlockCount) 个区域识别失败，请对照原图。", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.red).padding(.horizontal, 16)
+                }
+                ForEach(Array((result.warnings ?? []).prefix(3).enumerated()), id: \.offset) { _, warning in
+                    Text(warning).font(.caption).foregroundStyle(.secondary).lineLimit(3).padding(.horizontal, 16)
                 }
                 if !result.hasContent {
                     ContentUnavailableView("未识别到文字", systemImage: "doc.text")
@@ -222,9 +236,9 @@ struct CloudOCRPagePanel: View {
                 ContentUnavailableView(state?.isPending == true ? "等待增强结果" : "暂无增强结果", systemImage: "doc.text.magnifyingglass")
             }
         }
-        .task(id: page?.enhancedOCR) {
+        .task(id: result) {
             html = nil; previewError = nil
-            guard let result = page?.enhancedOCR else { return }
+            guard let result else { return }
             let number = (library.activePages.firstIndex { $0.id == pageID } ?? 0) + 1
             do {
                 let generated = try await Task.detached(priority: .userInitiated) {
@@ -234,16 +248,16 @@ struct CloudOCRPagePanel: View {
                 html = generated
             } catch { previewError = error.localizedDescription }
         }
-        .task(id: displayMode == 1 ? page?.enhancedOCR : nil) {
-            guard displayMode == 1, page?.enhancedOCR != nil else { return }
+        .task(id: displayMode == 1 ? result : nil) {
+            guard displayMode == 1, result != nil else { return }
             pdfFile = nil; pdfError = nil
-            let result = await withCheckedContinuation { continuation in
+            let exportResult = await withCheckedContinuation { continuation in
                 library.enqueueEnhancedExport(pageIDs: [pageID], format: .pdf) {
                     continuation.resume(returning: $0)
                 }
             }
             guard !Task.isCancelled else { return }
-            switch result {
+            switch exportResult {
             case .success(let url): pdfFile = CloudOCRSharedFile(url: url)
             case .failure(let error): pdfError = error.localizedDescription
             }
@@ -253,6 +267,7 @@ struct CloudOCRPagePanel: View {
 
 struct CloudOCRExportMenu: View {
     @EnvironmentObject private var library: ScanLibrary
+    @EnvironmentObject private var settings: CloudOCRSettings
     var pageIDs: Set<UUID>? = nil
     @State private var exporting = false
     @State private var sharedFile: CloudOCRSharedFile?
@@ -260,7 +275,7 @@ struct CloudOCRExportMenu: View {
     @State private var errorMessage: String?
     private var available: Bool {
         let selected = library.activePages.filter { pageIDs?.contains($0.id) ?? true }
-        return !selected.isEmpty && selected.allSatisfy { $0.enhancedOCR != nil }
+        return !selected.isEmpty && selected.allSatisfy { $0.enhancement(for: settings.region) != nil }
     }
 
     var body: some View {
@@ -346,13 +361,13 @@ private struct CloudOCRPrivacyView: View {
                 Text("相机采集、本地 OCR 和页面判重在设备上执行。默认不上传扫描内容。")
             }
             Section("云端增强识别") {
-                Text("经你允许后，提交增强识别的扫描图片会通过 HTTPS 发送至你选择的 ModelBest 站点。图片可能包含个人或机密信息。")
-                Text("国内站使用 api.modelbest.cn，国际站使用 api.modelbest.ai。云端数据保存和处理规则以 ModelBest 的服务条款为准。")
+                Text("经你允许后，提交增强识别的扫描图片会通过 HTTPS 发送至所选服务。图片可能包含个人或机密信息。切换服务会停止原队列并要求重新授权。")
+                Text("MiniCPM 使用 api.modelbest.cn / api.modelbest.ai；SoMark OXR 免费体验使用 free-oxr.somark.cn / free-oxr.somark.ai，无需密钥。云端数据保存和处理规则以各服务条款为准。")
                 Text("启用新页面自动增强后，新保存的扫描页或导入页将自动提交。关闭允许上传会取消本机待处理请求；已经送达云端的数据无法通过取消请求撤回。")
             }
             Section("密钥与结果") {
                 Text("API Key 仅保存在本机钥匙串，并用于向所选站点鉴权，不包含在任务备份或导出文件中。")
-                Text("增强识别结果保存在本机，随任务备份和恢复。现有校对文字独立保留；分享或导出由你主动发起。")
+                Text("MiniCPM 与 OXR 结果分别保存在本机，随任务备份和恢复。现有校对文字独立保留；分享或导出由你主动发起。")
             }
         }
         .navigationTitle("隐私说明").navigationBarTitleDisplayMode(.inline)

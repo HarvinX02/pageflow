@@ -2,6 +2,14 @@
 
 本文保留迭代历史；当前完整功能与参数以 [中文 README](README.md) / [English README](README.en.md) 为准。项目只做书页与文件扫描，暂不涉及宠物功能。Windows 用于修改代码，GitHub Actions 的 macOS 运行器负责 iOS 编译、测试和 TestFlight 上传。下面旧章节保留当时状态，不应将旧版永久删除等行为理解为当前实现。
 
+## 2026-11-01：SoMark OXR 双引擎增强
+
+按用户要求增加 OXR 官方免费 API 直连，无电脑中转。原有 `china/global` 持久化值和 MiniCPM 钥匙串条目保持兼容，新增 OXR 国内/国际服务。OXR 使用 multipart 请求和公开占位字段 `api_key=dummy`，不会发送 MiniCPM 的密钥。校验 HTTP 状态、业务 code、单页 JSON、尺寸、坐标和结果大小。切换服务取消旧请求和队列并撤销上传授权；迟到结果不能写入另一引擎或覆盖人工校对。
+
+MiniCPM 与 OXR 分别保存结果，预览/导出按当前引擎选择，JSON 标记实际模型；备份恢复和回收保留两套结果。OXR 图片引用通过坐标从本机扫描图生成内嵌 JPEG，避免服务器本地路径失效；化学结构保留图片，化学方程式增加 mhchem 渲染。PDF 等待字体和图片解码完成。PNG/JPEG 数据图以外的图片和远程请求继续被阻止。
+
+已实测官方国内免费接口，合成图返回 HTTP 200、表格 HTML 和有效坐标。新增 6 项测试覆盖 multipart/凭据隔离、HTTP 200 业务失败与坏坐标、插图内嵌、JSON 模型信息、双结果备份和切换后的迟到结果；浏览器竖横视口已验证化学公式、插图及拦截行为。iOS CI 及 TestFlight 结果待发布后补记。[完整接入与对比](docs/OXR_INTEGRATION_AND_COMPARISON.md)。
+
 ## 2026-10-30：MiniCPM 云端增强识别
 
 导出修正：此前 HTML 是运行脚本后才生成正文的空容器，禁用脚本的文件查看器会空白；改为在本机 WebKit 完成排版后保存无脚本静态 HTML。单页 MD 移除额外页标题，并与源码面板共用文本生成，保留多页分隔及失败提示。新增增强 PDF 标签、A4 分页、PDFKit 连续查看和单页/整任务查看与分享；现有本地 OCR 导出仍独立。新增实际文件禁用脚本、MD 一致性和长表格/尾页/非空白 PDF 回归；代码 `e69b766` 已通过 [构建37](https://github.com/HarvinX02/pageflow-ios/actions/runs/41068703899) 的 137 项测试、Release 归档、签名导出及 TestFlight 上传，版本 `0.1.1 (37)`，Apple 返回 `UPLOAD SUCCEEDED with no errors`。Apple 处理完成状态尚未确认。
