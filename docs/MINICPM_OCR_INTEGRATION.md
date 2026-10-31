@@ -1,6 +1,6 @@
 # MiniCPM 云端增强识别
 
-更新日期：2026-10-30。此功能直接由 iPhone 访问 ModelBest，不需要用户的电脑运行模型。
+更新日期：2026-11-01。此文说明 MiniCPM，由 iPhone 直接访问 ModelBest，不需要用户的电脑运行模型。现也可选择无需密钥的 SoMark OXR 免费体验，详见 [OXR 接入与对比](OXR_INTEGRATION_AND_COMPARISON.md)；两套结果独立保存，本文构建37记录为 OXR 接入前的验证基线。
 
 ## 使用
 
@@ -32,7 +32,7 @@
 
 ## 文档渲染和导出
 
-`CloudOCRExporter` 生成自包含 HTML，内嵌 Markdown 解析、KaTeX、HTML 清理代码和字体，预览和导出无需向第三方 CDN 请求资源。原始 HTML 使用受限标签/属性清理，Markdown 链接与图片不发起加载，公式使用 `trust=false`；最终结果再清理，并通过 CSP 禁止网络、框架、表单和外部脚本。WKWebView 使用临时数据存储并阻止外部导航。
+`CloudOCRExporter` 生成自包含 HTML，内嵌 Markdown 解析、KaTeX、mhchem、HTML 清理代码和字体，预览和导出无需向第三方 CDN 请求资源。原始 HTML 使用受限标签/属性清理，允许受限大小的 PNG/JPEG 内嵌图，阻止远程图片和 SVG 数据图；公式使用 `trust=false`。最终结果再清理，并通过 CSP 禁止网络、框架、表单和外部脚本。WKWebView 使用临时数据存储并阻止外部导航。
 
 构建源码位于 `tools/cloud-preview`，版本由 `package-lock.json` 锁定，生成的 `PageFlow/CloudOCRWeb` 作为 Xcode 资源随 App 发布：
 
@@ -43,7 +43,7 @@ npm run build
 npm test
 ```
 
-HTML 导出先由本机 WebKit 完成排版、等待字体加载，再保存清理掉脚本的完整 DOM 与内嵌样式/字体。导出文件的正文不依赖 JavaScript，禁用脚本的文件查看器也可显示。App 的“文档”预览仍使用同一渲染模板，保持内容一致。
+HTML 导出先由本机 WebKit 完成排版、等待字体及内嵌图加载，再保存清理掉脚本的完整 DOM 与内嵌样式/字体。导出文件的正文不依赖 JavaScript，禁用脚本的文件查看器也可显示。App 的“文档”预览仍使用同一渲染模板，保持内容一致。
 
 Markdown 导出保留 HTML 表格与 LaTeX，单页不再添加页标题，与“源码”面板共用生成函数；多页使用二级页标题与分隔线，失败区域提示保留。MD 不是固定版面格式，外部阅读器对 HTML/LaTeX 的支持会影响显示；需要固定排版时使用增强 PDF 或静态 HTML。JSON 保留结构与坐标。
 

@@ -8,7 +8,7 @@
 
 MiniCPM 与 OXR 分别保存结果，预览/导出按当前引擎选择，JSON 标记实际模型；备份恢复和回收保留两套结果。OXR 图片引用通过坐标从本机扫描图生成内嵌 JPEG，避免服务器本地路径失效；化学结构保留图片，化学方程式增加 mhchem 渲染。PDF 等待字体和图片解码完成。PNG/JPEG 数据图以外的图片和远程请求继续被阻止。
 
-已实测官方国内免费接口，合成图返回 HTTP 200、表格 HTML 和有效坐标。新增 6 项测试覆盖 multipart/凭据隔离、HTTP 200 业务失败与坏坐标、插图内嵌、JSON 模型信息、双结果备份和切换后的迟到结果；浏览器竖横视口已验证化学公式、插图及拦截行为。iOS CI 及 TestFlight 结果待发布后补记。[完整接入与对比](docs/OXR_INTEGRATION_AND_COMPARISON.md)。
+已实测官方国内免费接口，合成图返回 HTTP 200、表格 HTML 和有效坐标。新增 6 项测试覆盖 multipart/凭据隔离、HTTP 200 业务失败与坏坐标、插图内嵌、JSON 模型信息、双结果备份和切换后的迟到结果；浏览器竖横视口已验证化学公式、插图及拦截行为。代码 `fd6d6b9` 已通过 [构建38](https://github.com/HarvinX02/pageflow-ios/actions/runs/41217833765) 的全部 143 项测试、Release 归档、签名导出和 TestFlight 上传，版本 `0.1.1 (38)`，Apple 返回 `UPLOAD SUCCEEDED with no errors`。已检查 iPhone 17 Pro 模拟器原生表格/公式预览，以及关闭脚本后的 HTML 化学方程式样张；未确认 Apple 处理完成状态。[完整接入与对比](docs/OXR_INTEGRATION_AND_COMPARISON.md)。
 
 ## 2026-10-30：MiniCPM 云端增强识别
 

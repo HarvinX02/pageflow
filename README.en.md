@@ -7,7 +7,7 @@
 
 An iPhone client for continuous book-page and document scanning. Choose single-page or two-page-spread mode, tap **Start scanning**, and the rear camera continuously analyzes the scene. It captures a high-quality image when a page is stable, then continues after a new page is turned without requiring a shutter tap per page.
 
-PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. Capture, default Vision OCR, and duplicate decisions run on-device. Optional MiniCPM cloud enhancement requires a user-provided API key and explicit upload consent, with table/formula previews, PDF viewing/sharing, and static HTML, Markdown, and JSON exports.
+PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. Capture, default Vision OCR, and duplicate decisions run on-device. Optional MiniCPM or SoMark OXR cloud enhancement requires explicit upload consent; MiniCPM needs a user-provided API key, while OXR Free Preview needs no key. Enhanced documents preview tables, formulas, and embedded figures, with PDF viewing/sharing and static HTML, Markdown, and JSON exports.
 
 ## November 1, 2026: direct iPhone access to SoMark OXR
 
@@ -15,7 +15,7 @@ Enhancement now offers OXR Free Preview with China/global endpoints. The iPhone 
 
 When OXR figure or chemical-structure output references a server-local asset path, the app embeds a JPEG crop from the retained input using the returned coordinates. Rendering supports embedded PNG/JPEG and mhchem equations while blocking remote images and SVG data URLs. Chemical structures are retained as pictures, without editable molecular structures or SMILES output in this integration. The official free API can queue, throttle, or stop and has no stability guarantee; it is labeled Free Preview.
 
-A synthetic 1200×800 image returned HTTP 200 with text, a table, and coordinates from the China endpoint; no personal scans were uploaded. Six XCTest cases were added, and portrait/landscape browser checks passed. The iOS build/upload result will be recorded after verification. See the [integration and capability comparison](docs/OXR_INTEGRATION_AND_COMPARISON.md) for published scores and license limitations.
+A synthetic 1200×800 image returned HTTP 200 with text, a table, and coordinates from the China endpoint; no personal scans were uploaded. Commit `fd6d6b9` passed all 143 iOS tests, including six new cases, Release archiving, signed export, and TestFlight upload in [GitHub Actions build 38](https://github.com/HarvinX02/pageflow-ios/actions/runs/41217833765). Apple returned `UPLOAD SUCCEEDED with no errors` for `0.1.1 (38)`. Portrait/landscape browser checks and native iPhone simulator table/formula/chemical-equation samples passed review. Completed Apple processing has not been confirmed. See the [integration and capability comparison](docs/OXR_INTEGRATION_AND_COMPARISON.md) for published scores and license limitations.
 
 ## October 30, 2026: MiniCPM cloud document enhancement
 
@@ -59,13 +59,13 @@ This iteration addresses three physical-device reports and was validated by [Git
 
 This iteration applies the approved visual sample to the landscape scanner UI. For physical clockwise `+90°` (`landscapeLeft`), the toolbar is a horizontal row at the top, Start/Pause is centered at the bottom, and the scan status is centered on the right. For physical counterclockwise `-90°` (`landscapeRight`), Start/Pause moves to the top with extra Dynamic Island clearance, the toolbar moves to the bottom, and the scan status is centered on the left. Toolbar icons, the Start/Pause icon, and the complete scan-status pill (background, icon, and text) rotate by the corresponding `+90°` or `-90°`. The camera preview remains aspect-fill with transparent overlays, and there is no `180°` landscape branch.
 
-Based on device feedback, this change swapped the clockwise/counterclockwise mapping while retaining the direction-angle regression test. Its build 25 validation remains below as historical context; build 37 is the current TestFlight upload.
+Based on device feedback, this change swapped the clockwise/counterclockwise mapping while retaining the direction-angle regression test. Its build 25 validation remains below as historical context; build 38 is the current TestFlight upload.
 
-## Latest validated version: 0.1.1 (37)
+## Latest validated version: 0.1.1 (38)
 
-Commit `e69b766` passed [GitHub Actions build 37](https://github.com/HarvinX02/pageflow-ios/actions/runs/41068703899): all 137 tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload succeeded. Apple returned `UPLOAD SUCCEEDED with no errors` for `0.1.1 (37)`. Update in TestFlight after Apple finishes processing; completed processing and public App Store review were not confirmed in this iteration. Build 33 and earlier successful builds remain historical baselines.
+Commit `fd6d6b9` passed [GitHub Actions build 38](https://github.com/HarvinX02/pageflow-ios/actions/runs/41217833765): all 143 tests, Debug compilation, Release archiving, signed App Store IPA export, and TestFlight upload succeeded. Apple returned `UPLOAD SUCCEEDED with no errors` for `0.1.1 (38)`. Update in TestFlight after Apple finishes processing; completed processing and public App Store review were not confirmed in this iteration. Build 37 and earlier successful builds remain historical baselines.
 
-Tests retain capture, duplicate, gutter, PDF, correction, import and recovery coverage, and cover cloud contracts, real Keychain storage, region consent, stale responses, manual-edit protection, enhanced backup/restore, visible WebKit previews, and actual enhanced MD/HTML/PDF files. Bilingual PDF, table/formula and long-table pagination samples were visually checked. Real-iPhone framing, latency, lighting, gutters, misses/duplicates, complex-document accuracy and personal API-key quotas still require device measurements.
+Tests retain capture, duplicate, gutter, PDF, correction, import and recovery coverage, and cover both cloud contracts, credential isolation, service consent, stale responses, manual-edit protection, dual-result backup/restore, embedded OXR figures, visible WebKit previews, and actual enhanced MD/HTML/PDF files. Bilingual PDF, table/formula/chemical-equation and long-table pagination samples were visually checked. Real-iPhone framing, latency, lighting, gutters, misses/duplicates, complex-document accuracy and personal API-key quotas still require device measurements.
 
 ## October 4, 2026 iteration: landscape UI and rotation-lock regression
 
@@ -269,9 +269,9 @@ Planar perspective correction and gutter splitting remove surroundings and retai
 | [AutoCaptureGate.swift](PageFlow/AutoCaptureGate.swift) | Stability, page-turn detection, live opening-text duplicate prevention, and continuous-capture state machine. |
 | [OCRProcessing.swift](PageFlow/OCRProcessing.swift) | Text orientation, tilt compensation, block/row/paragraph order, marginal text, and complete-page duplicate checks. |
 | [OCRRegionRefinement.swift](PageFlow/OCRRegionRefinement.swift) | Real crop planning, coordinate mapping and geometry-supported missing-row recovery. |
-| [MiniCPMOCR.swift](PageFlow/MiniCPMOCR.swift) | MiniCPM document parsing, response validation, region consent and Keychain credentials. |
+| [MiniCPMOCR.swift](PageFlow/MiniCPMOCR.swift) | MiniCPM/OXR APIs, response validation, embedded OXR figures, service consent and Keychain credentials. |
 | [CloudOCRViews.swift](PageFlow/CloudOCRViews.swift) | Cloud settings, document/page enhancement, document/PDF/source previews and sharing. |
-| [CloudOCRExporter.swift](PageFlow/CloudOCRExporter.swift) / [cloud-preview](tools/cloud-preview) | Enhanced A4 PDF, static HTML, Markdown and JSON exports, offline table/formula rendering and browser tests. |
+| [CloudOCRExporter.swift](PageFlow/CloudOCRExporter.swift) / [cloud-preview](tools/cloud-preview) | Enhanced A4 PDF, static HTML, Markdown and JSON exports, offline tables/formulas/chemical equations and embedded figures, and browser tests. |
 | [PageImageProcessor.swift](PageFlow/PageImageProcessor.swift) | Orientation normalization, continuous dark-band gutter detection, gap-free splitting, and inverse mapping to complete source images. |
 | [LayoutTextExporter.swift](PageFlow/LayoutTextExporter.swift) | Baseline row grouping, page-level typography and natural glyphs, text-only PDF coordinates, TXT rows/spacing/page order, manual-edit compatibility. |
 | [ImageEditProcessing.swift](PageFlow/ImageEditProcessing.swift) | Source decoding, corner validation, perspective edits. |
@@ -289,7 +289,7 @@ Planar perspective correction and gutter splitting remove surroundings and retai
 
 ## Validation and current limits
 
-GitHub Actions runs `xcodebuild test` on a macOS runner, then signs, exports an IPA, and uploads to TestFlight. Build 37 passed all 137 tests: the original 125 scanning/local-OCR/export regression tests and 12 enhancement/export tests. Simulator tests use local ad-hoc signing for real Keychain access; the distribution package uses App Store signing.
+GitHub Actions runs `xcodebuild test` on a macOS runner, then signs, exports an IPA, and uploads to TestFlight. Build 38 passed all 143 tests: the original 125 scanning/local-OCR/export regression tests and 18 enhancement/export tests. Simulator tests use local ad-hoc signing for real Keychain access; the distribution package uses App Store signing.
 
 GitHub Actions validates Swift compilation, simulator tests, and release configuration. It cannot replace physical-iPhone testing. Test thin and thick books, different surfaces and lighting, time from page stability to capture completion, misses, duplicates, spread splitting, gutter text, OCR errors, and complex layouts.
 
