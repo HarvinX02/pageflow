@@ -60,18 +60,20 @@ final class PPOCRPageRecognitionTests: XCTestCase {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let page = UIGraphicsImageRenderer(size: CGSize(width: 1000, height: 1400), format: format).image { ctx in
+        let page: UIImage = UIGraphicsImageRenderer(size: CGSize(width: 1000, height: 1400), format: format).image { ctx in
             UIColor.white.setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 1000, height: 1400))
             for row in 0..<8 {
                 let image = row.isMultiple(of: 2) ? chinese : english
-                image.draw(in: CGRect(x: 100, y: 100 + row * 150,
-                                      width: image.size.width * 2, height: image.size.height * 2))
+                let y = CGFloat(100 + row * 150)
+                let frame = CGRect(x: 100, y: y, width: image.size.width * 2, height: image.size.height * 2)
+                image.draw(in: frame)
             }
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ppocr-page-\(UUID()).png")
         defer { try? FileManager.default.removeItem(at: url) }
-        try XCTUnwrap(page.pngData()).write(to: url)
+        let data = try XCTUnwrap(page.pngData())
+        try data.write(to: url)
         let analysis = try TextRecognition.analyze(at: url, engine: .ppocrV5)
         XCTAssertEqual(analysis.lines.count, 8)
         XCTAssertEqual(analysis.lines.filter { $0.text == "跳蚤市场以及其" }.count, 4)

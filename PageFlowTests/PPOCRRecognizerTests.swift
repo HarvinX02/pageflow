@@ -38,7 +38,7 @@ final class PPOCRRecognizerTests: XCTestCase {
         let invalidShapes = [[], [1, 6], [2, 1, 6], [1, 0, 6], [1, -1, 6],
                              [1, PPOCRRecognizer.maximumWidth + 1, 6], [1, Int.max, 6], [1, 1, 5]]
         for shape in invalidShapes {
-            [Float](repeating: 0, count: 6).withUnsafeBufferPointer { values in
+            try [Float](repeating: 0, count: 6).withUnsafeBufferPointer { values in
                 XCTAssertThrowsError(try decoder.decode(values, shape: shape), "Accepted shape \(shape)")
             }
         }
@@ -47,7 +47,7 @@ final class PPOCRRecognizerTests: XCTestCase {
     func testCTCRejectsTruncatedAndSurplusTensorData() throws {
         let decoder = try PPOCRCTCDecoder(characters: characters)
         for count in [0, 5, 7, 12] {
-            [Float](repeating: 0, count: count).withUnsafeBufferPointer { values in
+            try [Float](repeating: 0, count: count).withUnsafeBufferPointer { values in
                 XCTAssertThrowsError(try decoder.decode(values, shape: [1, 1, 6]))
             }
         }
@@ -57,7 +57,7 @@ final class PPOCRRecognizerTests: XCTestCase {
         let decoder = try PPOCRCTCDecoder(characters: characters)
         for invalid in [Float.nan, .infinity, -.infinity, -0.01, 1.01] {
             let values: [Float] = [0.1, 0.9, invalid, 0, 0, 0]
-            values.withUnsafeBufferPointer { buffer in
+            try values.withUnsafeBufferPointer { buffer in
                 XCTAssertThrowsError(try decoder.decode(buffer, shape: [1, 1, 6]))
             }
         }
