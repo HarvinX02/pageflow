@@ -1,0 +1,24 @@
+{
+  "date": "2026-11-16",
+  "runNumber": 40,
+  "runID": 43879117463,
+  "url": "https://github.com/HarvinX02/pageflow-ios/actions/runs/43879117463",
+  "commit": "a8ba239d4ff6825417ca6aec0e76eda79b9a937d",
+  "tests": {
+    "executed": 174,
+    "failed": 0,
+    "ppocrTests": 31,
+    "fullPageCNENLineCount": 8
+  },
+  "debugBuild": "passed",
+  "releaseArchive": "passed",
+  "signedExport": "blocked",
+  "appleError": "Unable to process request - PLA Update available",
+  "testFlightUploaded": false,
+  "latestSuccessfulTestFlightBuild": "0.1.1 (38)",
+  "requiredAction": "Developer Account Holder must review and accept updated Apple agreement, then rerun publishing.",
+  "limitations": [
+    "Simulator tests do not establish physical iPhone accuracy or throughput.",
+    "Training-side 4000-line benchmark was not rerun."
+  ]
+}

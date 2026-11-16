@@ -8,7 +8,7 @@
 
 `LocalOCREngine` 默认 PP-OCRv5，可从扫描或页面菜单显式切换 Vision；队列在入队时固定选择。保留 Vision 方向与文字观察几何，对四角行图透视校正，长行按字符范围最多 22 字规划分段；避免重复整行范围导致重复识别，无可靠分段的长行标记需核查。主文字由 Paddle 生成，失败传播到现有 OCR 重试流程，无静默 Apple 回退。原图、人工校对、页序、段落、判重与云端增强继续复用原流程。
 
-新增 CTC / 图像预处理 / 原模型样例 / 并发与页面路由测试，旧旋转测试显式选择 Vision。已同步中英文 README、隐私说明与 [完整接入文档](docs/PPOCRV5_LOCAL_INTEGRATION.md)。iOS 构建与 TestFlight 结果待本轮 CI 补录；未重跑训练报告的 4000 行准确率，不将其当作相机整页实测。
+新增 CTC / 图像预处理 / 原模型样例 / 并发与页面路由测试，旧旋转测试显式选择 Vision。已同步中英文 README、隐私说明与 [完整接入文档](docs/PPOCRV5_LOCAL_INTEGRATION.md)。代码 `a8ba239` 已通过 [构建40](https://github.com/HarvinX02/pageflow-ios/actions/runs/43879117463) 的全部 **174 项 iOS 测试**（含 31 项 PP-OCRv5 测试）、Debug 编译和 Release 归档。中英文真实模型样例、8 行中英文整页的定位 / 透视裁行 / 识别链路均通过。签名导出被 Apple 的 `PLA Update available` 拒绝，需要开发者账户持有人接受新版协议；本轮尚未上传 TestFlight，最新成功上传仍为 `0.1.1 (38)`。协议处理后需重新运行发布工作流，不能将构建40记作可安装更新。 未重跑训练报告的 4000 行准确率，不将其当作相机整页实测。
 
 ## 2026-11-01：SoMark OXR 双引擎增强
 

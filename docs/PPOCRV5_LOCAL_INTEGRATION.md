@@ -53,7 +53,7 @@ python tools/convert_ppocr_pir.py --model-dir /path/to/delivery/model_en --outpu
 
 另使用与 iOS 相同的 ONNX Runtime 1.24.2 CPU 跑了全部 6 张交付图片，中文样例输出“跳蚤市场以及其”，英文自动路由输出 `DISTILLERY`；详见 [交付样例检查](examples/ppocr5-delivery-smoke.json)。样例不证明每一行都识别正确。
 
-新增 iOS 测试覆盖 CTC blank / 重复与空格、BGR 与行方向、动态宽度、缺失资源、模型真实推理、并发复用、引擎默认选择、长行切分、超过六行的处理和错误传播。iOS 编译、测试及 TestFlight 发布结果待本轮 CI 完成后补录。
+新增 iOS 测试覆盖 CTC blank / 重复与空格、BGR 与行方向、动态宽度、缺失资源、模型真实推理、并发复用、引擎默认选择、长行切分、超过六行的处理和错误传播。代码 `a8ba239` 已通过 [构建40](https://github.com/HarvinX02/pageflow-ios/actions/runs/43879117463) 的全部 **174 项 iOS 测试**（含 31 项 PP-OCRv5 测试）、Debug 编译和 Release 归档。中英文真实模型样例、8 行中英文整页的定位 / 透视裁行 / 识别链路均通过。签名导出被 Apple 的 `PLA Update available` 拒绝，需要开发者账户持有人接受新版协议；本轮尚未上传 TestFlight，最新成功上传仍为 `0.1.1 (38)`。协议处理后需重新运行发布工作流，不能将构建40记作可安装更新。
 
 ## 隐私与边界
 
