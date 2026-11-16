@@ -7,7 +7,13 @@
 
 面向书页和文件的 iPhone 连续扫描客户端。选择单页或双页模式并点击“开始扫描”后，后置摄像头持续分析画面；书页稳定时自动采集，翻到新页后继续工作，不需要逐页按快门。
 
-当前支持 iOS 17 及以上系统、单页与双页扫描、竖屏与横屏、连续翻页、原图保留与四角裁剪、旋转及颜色调整、图文对照和逐行校对、搜索与标签、图片/PDF导入与任务备份、OCR 段落整理、页眉页脚过滤、文字水印过滤、可恢复的页面与任务删除、纯文字/扫描图 PDF 预览、逐页图片、拼接长图和 TXT 导出。扫描、默认 Vision OCR 和判重在设备本地执行；可选 MiniCPM 或 SoMark OXR 云端增强均须明确允许上传，MiniCPM 需自行配置 API Key，OXR 免费体验无需密钥。增强文档可预览表格、公式及内嵌插图，并查看/分享 PDF 或导出静态 HTML、Markdown 和 JSON。
+当前支持 iOS 17 及以上系统、单页与双页扫描、竖屏与横屏、连续翻页、原图保留与四角裁剪、旋转及颜色调整、图文对照和逐行校对、搜索与标签、图片/PDF导入与任务备份、OCR 段落整理、页眉页脚过滤、文字水印过滤、可恢复的页面与任务删除、纯文字/扫描图 PDF 预览、逐页图片、拼接长图和 TXT 导出。扫描、默认 PP-OCRv5 微调识别和判重在设备本地执行；可选 MiniCPM 或 SoMark OXR 云端增强均须明确允许上传，MiniCPM 需自行配置 API Key，OXR 免费体验无需密钥。增强文档可预览表格、公式及内嵌插图，并查看/分享 PDF 或导出静态 HTML、Markdown 和 JSON。
+
+## 2026-11-16：默认本地 OCR 改为 PP-OCRv5 微调模型
+
+接入用户提供的中文第 4 阶段微调识别模型与英文官方基线，随 App 打包并离线运行。原权重与本机训练产物的 SHA256 核验一致；直接转换后的 ONNX 通过 30 组 Paddle 数值等价检查。使用与 iOS 相同的 ONNX Runtime 1.24.2 跑了 6 张交付样例，中文“跳蚤市场以及其”和英文 `DISTILLERY` 均识别成功。
+
+这是行识别模型，页面方向和行 / 字符几何仍由本机 Vision 提供；行图做透视校正与长行分段后，最终文字由 PP-OCRv5 生成。所有主文字行都会处理，不受原局部补识别六块上限影响。中文结果不含 CJK 时再尝试英文；缺失权重或推理错误会明确失败，不能静默回退成 Apple 文字。扫描与页面菜单可选择 Apple Vision 对照，已有文字与人工校对不主动覆盖，实时采集判重保持原流程。实现、来源、转换复现与测试边界见 [本地模型接入说明](docs/PPOCRV5_LOCAL_INTEGRATION.md)。本轮 iOS / TestFlight 状态待 CI 完成补录。
 
 ## 2026-11-01：SoMark OXR 直接接入 iPhone
 
@@ -168,9 +174,9 @@ Apple 上传接口确认 `0.1.0` 已获批并关闭新构建通道（`90186` / `
 
 [ScanLibrary.swift](PageFlow/ScanLibrary.swift) 在 iPhone 的 Application Support 目录保存处理后的扫描 JPEG、缩略图和 `library.json` 索引。图像准备在后台串行执行，索引在 MainActor 按操作顺序原子写入，避免后台旧快照覆盖刚刚恢复/删除/编辑的内容。采集恢复清单用于在写图与索引提交之间发生中断时找回已写入照片。扫描内容默认留在设备本地，导出通过 iOS 系统分享。
 
-最终 OCR 在 [OCRProcessing.swift](PageFlow/OCRProcessing.swift) 使用 Vision `VNRecognizeTextRequest` 的 accurate 模式，按当前系统支持情况启用简体中文、繁体中文和英语。保存文字行、坐标、置信度、原始识别文字、整理后的文字和 32×32 灰度指纹。每次识别附带请求 token，迟到的旧结果不会覆盖新请求或人工编辑。
+最终 OCR 在 [OCRProcessing.swift](PageFlow/OCRProcessing.swift) 默认使用 [PP-OCRv5 本地模型](docs/PPOCRV5_LOCAL_INTEGRATION.md)：Vision accurate 观察负责方向和行几何，实际行文字由中文微调 / 英文官方模型生成。也可从菜单显式选择原 Apple Vision 识别路径。保存文字行、坐标、置信度、原始识别文字、整理后的文字和 32×32 灰度指纹。每次识别附带请求 token，迟到的旧结果不会覆盖新请求或人工编辑。
 
-[OCRRegionRefinement.swift](PageFlow/OCRRegionRefinement.swift)规划局部二次识别：置信度<0.85、存在接近首选的候选，或原图中字高<28像素且至少3字的行，以及几何检测发现但首轮未覆盖的文字框，都会成为候选。相邻区域按空间位置合并，合并高度≤0.26，最多处理6块。真实像素裁图避免“只设置ROI但仍传整张图”导致小字再次被缩小；裁图最多插值放大2倍、放大宽度目标2600像素，再做灰度、1.08对比度和轻度锐化，关闭语言纠正进行accurate复识别。已有更宽区域不缩小；插值不产生新的真实细节。
+选择 Apple Vision 时，[OCRRegionRefinement.swift](PageFlow/OCRRegionRefinement.swift)规划局部二次识别：置信度<0.85、存在接近首选的候选，或原图中字高<28像素且至少3字的行，以及几何检测发现但首轮未覆盖的文字框，都会成为候选。相邻区域按空间位置合并，合并高度≤0.26，最多处理6块。真实像素裁图避免“只设置ROI但仍传整张图”导致小字再次被缩小；裁图最多插值放大2倍、放大宽度目标2600像素，再做灰度、1.08对比度和轻度锐化，关闭语言纠正进行accurate复识别。已有更宽区域不缩小；插值不产生新的真实细节。
 
 候选只保留与首选置信差≤0.10的不同文字，避免无意义远端候选触发反复识别。局部结果回映至整页后统一补偿倾斜；自动替换要求原行置信度<0.85、位置重叠≥0.65、置信增益≥0.12且新值≥0.80、长度比≥0.80、数字序列一致，并通过有序字符相似检查（至少5字、最多512字、编辑差异≤20%）。不满足条件的差异保留供校对。补回漏行还需独立文字几何支持、新结果置信度≥0.85且不与现有行重复，保存为0.74提醒检查；高置信结果互相矛盾也会标记。局部OCR在后台执行，不阻塞相机继续判断下一页。
 
@@ -279,7 +285,7 @@ TXT按几何行归并片段，估计等宽字符单元来保留缩进、列间�
 | [ImportProcessing.swift](PageFlow/ImportProcessing.swift) | 有界图片解码、PDF逐页导入。 |
 | [CropEditorView.swift](PageFlow/CropEditorView.swift) | 四角拖动界面与图像质量参考。 |
 | [LibraryManagementViews.swift](PageFlow/LibraryManagementViews.swift) | 标签、文件/照片导入、任务备份与恢复界面。 |
-| [ScanLibrary.swift](PageFlow/ScanLibrary.swift) | 任务与本地保存、Vision OCR、云端增强队列、最近两页判重、段落、水印文字、删除恢复与导出。 |
+| [ScanLibrary.swift](PageFlow/ScanLibrary.swift) | 任务与本地保存、本地 OCR 引擎队列、云端增强队列、最近两页判重、段落、水印文字、删除恢复与导出。 |
 | [PageViews.swift](PageFlow/PageViews.swift) | 扫描任务、页面列表、批量删除、文字查看和校对。 |
 | [AutoCaptureGateTests.swift](PageFlowTests/AutoCaptureGateTests.swift) | 自动扫描、方向映射、段落、PDF、任务删除和页面删除测试。 |
 | [OCRProcessingTests.swift](PageFlowTests/OCRProcessingTests.swift) | 阅读顺序、脚注保护、数字差异判重和旋转合成页 Vision 集成测试。 |

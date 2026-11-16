@@ -113,7 +113,7 @@ enum TextRecognition {
         return (try normalize(UIImage(cgImage: bitmap, scale: 1, orientation: uiOrientation)), turns)
     }
 
-    static func analyze(at url: URL) throws -> OCRPageAnalysis {
+    static func analyze(at url: URL, engine: LocalOCREngine = .current) throws -> OCRPageAnalysis {
         guard let image = UIImage(contentsOfFile: url.path) else {
             throw ScanLibraryError.invalidImage
         }
@@ -135,6 +135,19 @@ enum TextRecognition {
                     observations = rescued
                 }
             }
+        }
+
+        if engine == .ppocrV5 {
+            // Vision supplies page direction and line geometry; only the bundled
+            // PP-OCRv5 recognizers produce the saved wording on this path.
+            let lines = deskew(try PPOCRPageRecognition.lines(in: bitmap, observations: observations),
+                               slope: pageSlope(observations))
+            return OCRPageAnalysis(
+                lines: lines, text: OCRParagraphFormatter.format(lines),
+                rawText: OCRParagraphFormatter.rawText(lines),
+                visualFingerprint: fingerprint(bitmap),
+                firstParagraphEnd: OCRParagraphFormatter.firstParagraphEnd(lines),
+                imageSize: CGSize(width: bitmap.width, height: bitmap.height))
         }
 
         let primary = textLines(from: observations)

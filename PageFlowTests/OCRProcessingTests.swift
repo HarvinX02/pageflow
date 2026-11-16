@@ -269,7 +269,7 @@ final class VisionPageOrientationTests: XCTestCase {
             .appendingPathComponent("PageFlow-OCR-orientation-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: url) }
         try XCTUnwrap(upright.pngData()).write(to: url)
-        let analysis = try TextRecognition.analyze(at: url)
+        let analysis = try TextRecognition.analyze(at: url, engine: .vision)
         let first = try XCTUnwrap(analysis.text.range(of: "FIRST"))
         let last = try XCTUnwrap(analysis.text.range(of: "LAST"))
         XCTAssertLessThan(first.lowerBound, last.lowerBound)

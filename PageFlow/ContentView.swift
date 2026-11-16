@@ -455,6 +455,7 @@ struct ContentView: View {
 
     private func landscapeActionsMenu(rotationDegrees: CGFloat) -> some View {
         Menu {
+            LocalOCREngineMenu()
             Button("增强识别", systemImage: "cloud") { showingCloudOCR = true }
             scanDirectionMenu
             Picker("单页或双页", selection: $scanMode) {
@@ -528,6 +529,7 @@ struct ContentView: View {
 
     private var scannerActionsMenu: some View {
         Menu {
+            LocalOCREngineMenu()
             Button("增强识别", systemImage: "cloud") { showingCloudOCR = true }
             scanDirectionMenu
             Picker("单页或双页", selection: $scanMode) {

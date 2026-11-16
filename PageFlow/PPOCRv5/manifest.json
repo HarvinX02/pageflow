@@ -1,0 +1,26 @@
+{
+  "name": "PP-OCRv5_mobile_rec",
+  "deliveryDate": "2026-11-13",
+  "inputName": "x",
+  "outputName": "probabilities",
+  "inputHeight": 48,
+  "minimumWidth": 320,
+  "maximumWidth": 1280,
+  "classCount": 18385,
+  "preprocessing": "BGR NCHW Float32; (pixel/255-0.5)/0.5; right padding zero",
+  "routing": "CN first; when no CJK, use EN only if confidence >= CN confidence",
+  "models": {
+    "cn": {
+      "origin": "fine-tuned stage4",
+      "originalWeightsSHA256": "34bd456f9abd7f05428ae6dcfbd752bc4e56267d2c5d4457656ff36d770efd8f",
+      "onnxSHA256": "a9033409339817389a6b32cb9020e08ffc9f5d4dfc279d3bb39167d9ad5f61c5",
+      "sourceMatchesLocalTrainingArtifact": true
+    },
+    "en": {
+      "origin": "official baseline",
+      "originalWeightsSHA256": "2460da90875937c94db97eba74ae3d9e5d4c4c57c42f1f41531c09a26bcc771a",
+      "onnxSHA256": "9908bbf7dd230930e2f16bf11cc98c1fd64ca58b5f003fe7486e47888335e300",
+      "sourceMatchesLocalTrainingArtifact": true
+    }
+  }
+}

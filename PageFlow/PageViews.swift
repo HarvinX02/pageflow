@@ -326,6 +326,7 @@ struct PageListView: View {
                 .disabled(library.activePages.isEmpty)
             } else {
                 Menu {
+                    LocalOCREngineMenu()
                     Button("增强识别", systemImage: "cloud") { showingCloudOCR = true }
                     Button("回收站 · \(library.recycledItems.count) 页", systemImage: "arrow.uturn.backward.circle") {
                         showingRecycleBin = true

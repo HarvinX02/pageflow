@@ -2,6 +2,14 @@
 
 本文保留迭代历史；当前完整功能与参数以 [中文 README](README.md) / [English README](README.en.md) 为准。项目只做书页与文件扫描，暂不涉及宠物功能。Windows 用于修改代码，GitHub Actions 的 macOS 运行器负责 iOS 编译、测试和 TestFlight 上传。下面旧章节保留当时状态，不应将旧版永久删除等行为理解为当前实现。
 
+## 2026-11-16：PP-OCRv5 微调模型成为默认本地 OCR
+
+核实交付包中文权重与 stage4 微调导出一致，英文与官方基线一致。原 Paddle PIR 直接映射标准 ONNX；30 组原图 / 转换图数值与 CTC 一致，原权重保持不变。实际打包两套约 16.5 MB 模型及索引字典，固定 ONNX Runtime 1.24.2；其 CPU 版本也通过全部 6 张交付图片识别检查。
+
+`LocalOCREngine` 默认 PP-OCRv5，可从扫描或页面菜单显式切换 Vision；队列在入队时固定选择。保留 Vision 方向与文字观察几何，对四角行图透视校正，长行按字符范围最多 22 字规划分段；避免重复整行范围导致重复识别，无可靠分段的长行标记需核查。主文字由 Paddle 生成，失败传播到现有 OCR 重试流程，无静默 Apple 回退。原图、人工校对、页序、段落、判重与云端增强继续复用原流程。
+
+新增 CTC / 图像预处理 / 原模型样例 / 并发与页面路由测试，旧旋转测试显式选择 Vision。已同步中英文 README、隐私说明与 [完整接入文档](docs/PPOCRV5_LOCAL_INTEGRATION.md)。iOS 构建与 TestFlight 结果待本轮 CI 补录；未重跑训练报告的 4000 行准确率，不将其当作相机整页实测。
+
 ## 2026-11-01：SoMark OXR 双引擎增强
 
 按用户要求增加 OXR 官方免费 API 直连，无电脑中转。原有 `china/global` 持久化值和 MiniCPM 钥匙串条目保持兼容，新增 OXR 国内/国际服务。OXR 使用 multipart 请求和公开占位字段 `api_key=dummy`，不会发送 MiniCPM 的密钥。校验 HTTP 状态、业务 code、单页 JSON、尺寸、坐标和结果大小。切换服务取消旧请求和队列并撤销上传授权；迟到结果不能写入另一引擎或覆盖人工校对。

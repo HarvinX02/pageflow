@@ -1527,12 +1527,13 @@ final class ScanLibrary: ObservableObject {
     private func scheduleOCR(for page: ScanPage) {
         let pageURL = imageURL(for: page)
         let pageID = page.id
+        let engine = LocalOCREngine.current
         let token = UUID()
         ocrTokens[pageID] = token
         ocrQueue.addOperation { [weak self] in
             let result: OCRResult
             do {
-                let analysis = try TextRecognition.analyze(at: pageURL)
+                let analysis = try TextRecognition.analyze(at: pageURL, engine: engine)
                 let obstructed = page.autoReviewPending && PageOcclusionDetector.hasCentralHand(at: pageURL, analysis: analysis)
                 result = .success(analysis, obstructed: obstructed)
             } catch {
