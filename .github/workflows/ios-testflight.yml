@@ -1,0 +1,221 @@
+name: Publish PageFlow to TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS build environment
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15-intel
+          - macos-15
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    # App Store Connect requires iOS 26 SDK builds as of September 2026.
+    # Keep the full Vision orientation regression on the Apple Silicon image.
+    # Build 47 hit a Vision XPC assertion on Intel after the other tests passed.
+    # Intel remains an explicit diagnostic option, not the default release host.
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 45
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26 on the alternate runner
+        if: startsWith(inputs.runner, 'macos-15')
+        run: |
+          test -d /Applications/Xcode_26.3.app/Contents/Developer
+          printf 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer\n' >> "$GITHUB_ENV"
+
+      - name: Show Xcode version
+        run: |
+          uname -m
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Test archive deployment-version checks
+        run: python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
+
+      - name: Run iOS tests
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          simulator_id="$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.isAvailable and (.name | startswith("iPhone")))][0].udid // empty')"
+          if [[ -z "$simulator_id" ]]; then
+            printf 'No available iPhone simulator on this runner.\n' >&2
+            exit 1
+          fi
+          xcodebuild test \
+            -project PageFlow.xcodeproj \
+            -scheme PageFlow \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
+            -resultBundlePath "$RUNNER_TEMP/PageFlow-tests.xcresult" \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=- 2>&1 | tee "$RUNNER_TEMP/PageFlow-tests.log"
+
+      - name: Upload iOS test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PageFlow-test-diagnostics
+          path: |
+            ${{ runner.temp }}/PageFlow-tests.log
+            ${{ runner.temp }}/PageFlow-tests.xcresult
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Export PDF layout review samples
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          if [[ -d "$RUNNER_TEMP/PageFlow-tests.xcresult" ]]; then
+            xcrun xcresulttool export attachments \
+              --path "$RUNNER_TEMP/PageFlow-tests.xcresult" \
+              --output-path "$RUNNER_TEMP/PageFlow-layout-review"
+          fi
+
+      - name: Upload PDF layout review samples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PageFlow-layout-review
+          path: ${{ runner.temp }}/PageFlow-layout-review
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Validate signing configuration
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for name in APPLE_TEAM_ID APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8; do
+            if [[ -z "${!name}" ]]; then
+              printf 'Missing GitHub Actions secret: %s\n' "$name" >&2
+              exit 1
+            fi
+          done
+
+      - name: Configure App Store Connect API key
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          key_dir="$RUNNER_TEMP/app-store-connect"
+          key_path="$key_dir/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          mkdir -p -- "$key_dir" "$HOME/.appstoreconnect/private_keys"
+          printf '%s' "$APP_STORE_CONNECT_API_KEY_P8" > "$key_path"
+          cp -- "$key_path" "$HOME/.appstoreconnect/private_keys/"
+          printf 'APP_STORE_CONNECT_KEY_PATH=%s\n' "$key_path" >> "$GITHUB_ENV"
+
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>destination</key>
+              <string>export</string>
+              <key>manageAppVersionAndBuildNumber</key>
+              <true/>
+              <key>method</key>
+              <string>app-store-connect</string>
+              <key>signingStyle</key>
+              <string>automatic</string>
+              <key>teamID</key>
+              <string>$APPLE_TEAM_ID</string>
+              <key>uploadSymbols</key>
+              <true/>
+          </dict>
+          </plist>
+          EOF
+
+      # Each hosted runner starts without a development private key. Signing the
+      # intermediate archive creates another development certificate on every run.
+      # Sign the App Store package at export instead, using Xcode cloud signing.
+      - name: Archive iPhone app for distribution signing
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          xcodebuild \
+            -project PageFlow.xcodeproj \
+            -scheme PageFlow \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/PageFlow.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO \
+            archive
+
+      - name: Prepare embedded framework deployment targets and identifiers
+        run: >-
+          python3 tools/archive_signing.py prepare
+          "$RUNNER_TEMP/PageFlow.xcarchive/Products/Applications/PageFlow.app"
+
+      - name: Export App Store package
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/PageFlow.xcarchive" \
+            -exportPath "$RUNNER_TEMP/PageFlow-export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$APP_STORE_CONNECT_KEY_PATH" \
+            -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
+            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+
+      - name: Verify deployment targets and distribution signatures before upload
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          verification_dir="$RUNNER_TEMP/PageFlow-signature-check"
+          mkdir -p "$verification_dir"
+          /usr/bin/ditto -x -k "$RUNNER_TEMP/PageFlow-export/PageFlow.ipa" "$verification_dir"
+          python3 tools/archive_signing.py verify "$verification_dir/Payload/PageFlow.app"
+
+      - name: Upload build to TestFlight
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ipa_path="$RUNNER_TEMP/PageFlow-export/PageFlow.ipa"
+          test -s "$ipa_path"
+          xcrun altool --upload-app --type ios --file "$ipa_path" \
+            --apiKey "$APP_STORE_CONNECT_API_KEY_ID" \
+            --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
+
+      - name: Confirm Apple processing after upload
+        run: >-
+          python3 tools/check_app_store_build.py
+          --build "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$RUNNER_TEMP/PageFlow-signature-check/Payload/PageFlow.app/Info.plist")"
+          --marketing-version "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$RUNNER_TEMP/PageFlow-signature-check/Payload/PageFlow.app/Info.plist")"
+          --output "$RUNNER_TEMP/PageFlow-apple-build-status.json"
+
+      - name: Save Apple processing status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PageFlow-apple-build-status
+          path: ${{ runner.temp }}/PageFlow-apple-build-status.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload signed IPA artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PageFlow-TestFlight-build
+          path: ${{ runner.temp }}/PageFlow-export/PageFlow.ipa
+          if-no-files-found: warn
+          retention-days: 14

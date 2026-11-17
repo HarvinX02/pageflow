@@ -1,0 +1,43 @@
+name: Check PageFlow build processing
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: Uploaded build number
+        required: true
+        type: string
+      marketing_version:
+        description: Uploaded app version
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read Apple processing state
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          CHECK_BUILD_NUMBER: ${{ inputs.build_number }}
+          CHECK_MARKETING_VERSION: ${{ inputs.marketing_version }}
+        run: >-
+          python3 tools/check_app_store_build.py
+          --build "$CHECK_BUILD_NUMBER"
+          --marketing-version "$CHECK_MARKETING_VERSION"
+          --output "$RUNNER_TEMP/PageFlow-apple-build-status.json"
+      - name: Save processing status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PageFlow-apple-build-status
+          path: ${{ runner.temp }}/PageFlow-apple-build-status.json
+          if-no-files-found: warn
+          retention-days: 14

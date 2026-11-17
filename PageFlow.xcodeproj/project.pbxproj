@@ -1,0 +1,334 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		320000000000000000000001 /* LocalOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220000000000000000000001 /* LocalOCR.swift */; };
+		320000000000000000000002 /* PPOCRRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220000000000000000000002 /* PPOCRRecognizer.swift */; };
+		320000000000000000000003 /* PPOCRPageRecognition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220000000000000000000003 /* PPOCRPageRecognition.swift */; };
+		320000000000000000000004 /* PPOCRRecognizerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220000000000000000000004 /* PPOCRRecognizerTests.swift */; };
+		320000000000000000000005 /* PPOCRPageRecognitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 220000000000000000000005 /* PPOCRPageRecognitionTests.swift */; };
+		320000000000000000000006 /* PPOCRv5 in Resources */ = {isa = PBXBuildFile; fileRef = 220000000000000000000006 /* PPOCRv5 */; };
+		320000000000000000000007 /* PPOCRSamples in Resources */ = {isa = PBXBuildFile; fileRef = 220000000000000000000007 /* PPOCRSamples */; };
+		320000000000000000000008 /* onnxruntime in Frameworks */ = {isa = PBXBuildFile; productRef = 3B0000000000000000000001 /* onnxruntime */; };
+		310000000000000000000001 /* MiniCPMOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210000000000000000000001 /* MiniCPMOCR.swift */; };
+		310000000000000000000002 /* CloudOCRExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210000000000000000000002 /* CloudOCRExporter.swift */; };
+		310000000000000000000003 /* CloudOCRViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210000000000000000000003 /* CloudOCRViews.swift */; };
+		310000000000000000000004 /* MiniCPMOCRTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210000000000000000000004 /* MiniCPMOCRTests.swift */; };
+		310000000000000000000005 /* CloudOCRWeb in Resources */ = {isa = PBXBuildFile; fileRef = 210000000000000000000005 /* CloudOCRWeb */; };
+		300000000000000000000001 /* PageFlowApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* PageFlowApp.swift */; };
+		300000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* ContentView.swift */; };
+		300000000000000000000003 /* CameraPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* CameraPreview.swift */; };
+		300000000000000000000004 /* PageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000004 /* PageViews.swift */; };
+		300000000000000000000005 /* CameraScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000005 /* CameraScanner.swift */; };
+		300000000000000000000006 /* AutoCaptureGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000006 /* AutoCaptureGate.swift */; };
+		300000000000000000000007 /* ScanLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000007 /* ScanLibrary.swift */; };
+		300000000000000000000008 /* AutoCaptureGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000009 /* AutoCaptureGateTests.swift */; };
+		300000000000000000000009 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000000A /* Assets.xcassets */; };
+		7444D7789D254FA88851C252 /* OCRProcessing.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C1A32424BE45789CE0199E /* OCRProcessing.swift */; };
+		F9447DA0E0134A529170C0A3 /* PageImageProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 380616047C5C40C181EDBB46 /* PageImageProcessor.swift */; };
+		60D4F1B946944DAEBA7C260E /* OCRProcessingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F82B07687D949C3AF89AB83 /* OCRProcessingTests.swift */; };
+		32ED163A569B49899A51FE1A /* RecycleBinTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3148F81604476AB6D55071 /* RecycleBinTests.swift */; };
+		6101A9F0A4D14B8CACDE0AD0 /* PageImageProcessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2687E4AC30614F1CA1506C09 /* PageImageProcessorTests.swift */; };
+		590CF4B7593443A7849C1F2F /* LayoutTextExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74995926608544ECA4084BC2 /* LayoutTextExporter.swift */; };
+		69322F8373E54B7A92E94D16 /* LayoutTextExporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 112049D15BA94D6087379272 /* LayoutTextExporterTests.swift */; };
+		CF8ED24F5AA644CD871EAB10 /* CropEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B12B829EDD44D790EF2A5A /* CropEditorView.swift */; };
+		24F5185A7AD94846A361D626 /* DocumentArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = F65625F2621D4D069D6038BD /* DocumentArchive.swift */; };
+		E6ADD6ED579D4F22849029B8 /* ImageEditProcessing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1160FEEDF7A47A6AAD4F355 /* ImageEditProcessing.swift */; };
+		0E30176B817748E686D5F35C /* ImportProcessing.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA291F638527478BAE6A6D08 /* ImportProcessing.swift */; };
+		6D1621CE03A4443396D35232 /* LibraryManagementViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1770E41481CD40AD8EB46C1D /* LibraryManagementViews.swift */; };
+		719E166CF7BC4E618AE9BD7E /* CropQualityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 915CB7DF0B4C4518B290984F /* CropQualityTests.swift */; };
+		C2022F6C640D4620B9465877 /* ImportProcessingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A59C17C2F6E841A19837EB4B /* ImportProcessingTests.swift */; };
+		B3352F233CE64814AF4F7F26 /* DocumentArchiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5975AB19583045948A0DD669 /* DocumentArchiveTests.swift */; };
+		E864E89899AC406F9EFB53D4 /* OCRRegionRefinement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6242FD6D305F40FA8863F77F /* OCRRegionRefinement.swift */; };
+		5463CC2175DE4EBBA1918D5E /* OCRRegionRefinementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F725304C75AF43C682BA2DEB /* OCRRegionRefinementTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A00000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 600000000000000000000001;
+			remoteInfo = PageFlow;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		220000000000000000000001 /* LocalOCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalOCR.swift; sourceTree = "<group>"; };
+		220000000000000000000002 /* PPOCRRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPOCRRecognizer.swift; sourceTree = "<group>"; };
+		220000000000000000000003 /* PPOCRPageRecognition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPOCRPageRecognition.swift; sourceTree = "<group>"; };
+		220000000000000000000004 /* PPOCRRecognizerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPOCRRecognizerTests.swift; sourceTree = "<group>"; };
+		220000000000000000000005 /* PPOCRPageRecognitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PPOCRPageRecognitionTests.swift; sourceTree = "<group>"; };
+		220000000000000000000006 /* PPOCRv5 */ = {isa = PBXFileReference; lastKnownFileType = folder; path = PPOCRv5; sourceTree = "<group>"; };
+		220000000000000000000007 /* PPOCRSamples */ = {isa = PBXFileReference; lastKnownFileType = folder; path = PPOCRSamples; sourceTree = "<group>"; };
+		210000000000000000000001 /* MiniCPMOCR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniCPMOCR.swift; sourceTree = "<group>"; };
+		210000000000000000000002 /* CloudOCRExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudOCRExporter.swift; sourceTree = "<group>"; };
+		210000000000000000000003 /* CloudOCRViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudOCRViews.swift; sourceTree = "<group>"; };
+		210000000000000000000004 /* MiniCPMOCRTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniCPMOCRTests.swift; sourceTree = "<group>"; };
+		210000000000000000000005 /* CloudOCRWeb */ = {isa = PBXFileReference; lastKnownFileType = folder; path = CloudOCRWeb; sourceTree = "<group>"; };
+		100000000000000000000001 /* PageFlow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PageFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		100000000000000000000002 /* PageFlowTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PageFlowTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000000000000000000001 /* PageFlowApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageFlowApp.swift; sourceTree = "<group>"; };
+		200000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		200000000000000000000003 /* CameraPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPreview.swift; sourceTree = "<group>"; };
+		200000000000000000000004 /* PageViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageViews.swift; sourceTree = "<group>"; };
+		200000000000000000000005 /* CameraScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraScanner.swift; sourceTree = "<group>"; };
+		200000000000000000000006 /* AutoCaptureGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoCaptureGate.swift; sourceTree = "<group>"; };
+		200000000000000000000007 /* ScanLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanLibrary.swift; sourceTree = "<group>"; };
+		200000000000000000000008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		200000000000000000000009 /* AutoCaptureGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoCaptureGateTests.swift; sourceTree = "<group>"; };
+		20000000000000000000000A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		D2C1A32424BE45789CE0199E /* OCRProcessing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRProcessing.swift; sourceTree = "<group>"; };
+		380616047C5C40C181EDBB46 /* PageImageProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageImageProcessor.swift; sourceTree = "<group>"; };
+		0F82B07687D949C3AF89AB83 /* OCRProcessingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRProcessingTests.swift; sourceTree = "<group>"; };
+		AE3148F81604476AB6D55071 /* RecycleBinTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecycleBinTests.swift; sourceTree = "<group>"; };
+		2687E4AC30614F1CA1506C09 /* PageImageProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageImageProcessorTests.swift; sourceTree = "<group>"; };
+		74995926608544ECA4084BC2 /* LayoutTextExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutTextExporter.swift; sourceTree = "<group>"; };
+		112049D15BA94D6087379272 /* LayoutTextExporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayoutTextExporterTests.swift; sourceTree = "<group>"; };
+		33B12B829EDD44D790EF2A5A /* CropEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CropEditorView.swift; sourceTree = "<group>"; };
+		F65625F2621D4D069D6038BD /* DocumentArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentArchive.swift; sourceTree = "<group>"; };
+		E1160FEEDF7A47A6AAD4F355 /* ImageEditProcessing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageEditProcessing.swift; sourceTree = "<group>"; };
+		DA291F638527478BAE6A6D08 /* ImportProcessing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportProcessing.swift; sourceTree = "<group>"; };
+		1770E41481CD40AD8EB46C1D /* LibraryManagementViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryManagementViews.swift; sourceTree = "<group>"; };
+		915CB7DF0B4C4518B290984F /* CropQualityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CropQualityTests.swift; sourceTree = "<group>"; };
+		A59C17C2F6E841A19837EB4B /* ImportProcessingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportProcessingTests.swift; sourceTree = "<group>"; };
+		5975AB19583045948A0DD669 /* DocumentArchiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentArchiveTests.swift; sourceTree = "<group>"; };
+		6242FD6D305F40FA8863F77F /* OCRRegionRefinement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRRegionRefinement.swift; sourceTree = "<group>"; };
+		F725304C75AF43C682BA2DEB /* OCRRegionRefinementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRRegionRefinementTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		500000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (320000000000000000000008 /* onnxruntime in Frameworks */); runOnlyForDeploymentPostprocessing = 0; };
+		500000000000000000000005 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		400000000000000000000001 = {
+			isa = PBXGroup;
+			children = (400000000000000000000002 /* PageFlow */, 400000000000000000000003 /* PageFlowTests */, 400000000000000000000004 /* Products */);
+			sourceTree = "<group>";
+		};
+		400000000000000000000002 /* PageFlow */ = {
+			isa = PBXGroup;
+			children = (220000000000000000000001 /* LocalOCR.swift */, 220000000000000000000002 /* PPOCRRecognizer.swift */, 220000000000000000000003 /* PPOCRPageRecognition.swift */, 220000000000000000000006 /* PPOCRv5 */, 210000000000000000000001 /* MiniCPMOCR.swift */, 210000000000000000000002 /* CloudOCRExporter.swift */, 210000000000000000000003 /* CloudOCRViews.swift */, 210000000000000000000005 /* CloudOCRWeb */, 6242FD6D305F40FA8863F77F /* OCRRegionRefinement.swift */, 1770E41481CD40AD8EB46C1D /* LibraryManagementViews.swift */, DA291F638527478BAE6A6D08 /* ImportProcessing.swift */, E1160FEEDF7A47A6AAD4F355 /* ImageEditProcessing.swift */, F65625F2621D4D069D6038BD /* DocumentArchive.swift */, 33B12B829EDD44D790EF2A5A /* CropEditorView.swift */, 74995926608544ECA4084BC2 /* LayoutTextExporter.swift */, 200000000000000000000001 /* PageFlowApp.swift */, 380616047C5C40C181EDBB46 /* PageImageProcessor.swift */, D2C1A32424BE45789CE0199E /* OCRProcessing.swift */, 200000000000000000000002 /* ContentView.swift */, 200000000000000000000003 /* CameraPreview.swift */, 200000000000000000000004 /* PageViews.swift */, 200000000000000000000005 /* CameraScanner.swift */, 200000000000000000000006 /* AutoCaptureGate.swift */, 200000000000000000000007 /* ScanLibrary.swift */, 200000000000000000000008 /* Info.plist */, 20000000000000000000000A /* Assets.xcassets */);
+			path = PageFlow;
+			sourceTree = "<group>";
+		};
+		400000000000000000000003 /* PageFlowTests */ = {
+			isa = PBXGroup;
+			children = (220000000000000000000004 /* PPOCRRecognizerTests.swift */, 220000000000000000000005 /* PPOCRPageRecognitionTests.swift */, 220000000000000000000007 /* PPOCRSamples */, 210000000000000000000004 /* MiniCPMOCRTests.swift */, F725304C75AF43C682BA2DEB /* OCRRegionRefinementTests.swift */, 5975AB19583045948A0DD669 /* DocumentArchiveTests.swift */, A59C17C2F6E841A19837EB4B /* ImportProcessingTests.swift */, 915CB7DF0B4C4518B290984F /* CropQualityTests.swift */, 112049D15BA94D6087379272 /* LayoutTextExporterTests.swift */, 200000000000000000000009 /* AutoCaptureGateTests.swift */, 2687E4AC30614F1CA1506C09 /* PageImageProcessorTests.swift */, AE3148F81604476AB6D55071 /* RecycleBinTests.swift */, 0F82B07687D949C3AF89AB83 /* OCRProcessingTests.swift */);
+			path = PageFlowTests;
+			sourceTree = "<group>";
+		};
+		400000000000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (100000000000000000000001 /* PageFlow.app */, 100000000000000000000002 /* PageFlowTests.xctest */);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		600000000000000000000001 /* PageFlow */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 800000000000000000000002 /* Build configuration list for PBXNativeTarget "PageFlow" */;
+			buildPhases = (500000000000000000000001 /* Sources */, 500000000000000000000002 /* Frameworks */, 500000000000000000000003 /* Resources */);
+			buildRules = ();
+			dependencies = ();
+			packageProductDependencies = (3B0000000000000000000001 /* onnxruntime */);
+			name = PageFlow;
+			productName = PageFlow;
+			productReference = 100000000000000000000001 /* PageFlow.app */;
+			productType = "com.apple.product-type.application";
+		};
+		600000000000000000000002 /* PageFlowTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 800000000000000000000003 /* Build configuration list for PBXNativeTarget "PageFlowTests" */;
+			buildPhases = (500000000000000000000004 /* Sources */, 500000000000000000000005 /* Frameworks */, 500000000000000000000006 /* Resources */);
+			buildRules = ();
+			dependencies = (900000000000000000000001 /* PBXTargetDependency */);
+			name = PageFlowTests;
+			productName = PageFlowTests;
+			productReference = 100000000000000000000002 /* PageFlowTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					600000000000000000000001 = { CreatedOnToolsVersion = 16.0; };
+					600000000000000000000002 = { CreatedOnToolsVersion = 16.0; TestTargetID = 600000000000000000000001; };
+				};
+			};
+			buildConfigurationList = 800000000000000000000001 /* Build configuration list for PBXProject "PageFlow" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = zh;
+			hasScannedForEncodings = 0;
+			knownRegions = (zh, en, Base,);
+			packageReferences = (3A0000000000000000000001 /* onnxruntime-swift-package-manager */);
+			mainGroup = 400000000000000000000001;
+			productRefGroup = 400000000000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (600000000000000000000001 /* PageFlow */, 600000000000000000000002 /* PageFlowTests */);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		500000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (320000000000000000000006 /* PPOCRv5 in Resources */, 310000000000000000000005 /* CloudOCRWeb in Resources */, 300000000000000000000009 /* Assets.xcassets in Resources */); runOnlyForDeploymentPostprocessing = 0; };
+		500000000000000000000006 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (320000000000000000000007 /* PPOCRSamples in Resources */); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		500000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (320000000000000000000001 /* LocalOCR.swift in Sources */, 320000000000000000000002 /* PPOCRRecognizer.swift in Sources */, 320000000000000000000003 /* PPOCRPageRecognition.swift in Sources */, 310000000000000000000001 /* MiniCPMOCR.swift in Sources */, 310000000000000000000002 /* CloudOCRExporter.swift in Sources */, 310000000000000000000003 /* CloudOCRViews.swift in Sources */, E864E89899AC406F9EFB53D4 /* OCRRegionRefinement.swift in Sources */, 6D1621CE03A4443396D35232 /* LibraryManagementViews.swift in Sources */, 0E30176B817748E686D5F35C /* ImportProcessing.swift in Sources */, E6ADD6ED579D4F22849029B8 /* ImageEditProcessing.swift in Sources */, 24F5185A7AD94846A361D626 /* DocumentArchive.swift in Sources */, CF8ED24F5AA644CD871EAB10 /* CropEditorView.swift in Sources */, 590CF4B7593443A7849C1F2F /* LayoutTextExporter.swift in Sources */, 300000000000000000000001 /* PageFlowApp.swift in Sources */, F9447DA0E0134A529170C0A3 /* PageImageProcessor.swift in Sources */, 7444D7789D254FA88851C252 /* OCRProcessing.swift in Sources */, 300000000000000000000002 /* ContentView.swift in Sources */, 300000000000000000000003 /* CameraPreview.swift in Sources */, 300000000000000000000004 /* PageViews.swift in Sources */, 300000000000000000000005 /* CameraScanner.swift in Sources */, 300000000000000000000006 /* AutoCaptureGate.swift in Sources */, 300000000000000000000007 /* ScanLibrary.swift in Sources */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		500000000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (320000000000000000000004 /* PPOCRRecognizerTests.swift in Sources */, 320000000000000000000005 /* PPOCRPageRecognitionTests.swift in Sources */, 310000000000000000000004 /* MiniCPMOCRTests.swift in Sources */, 5463CC2175DE4EBBA1918D5E /* OCRRegionRefinementTests.swift in Sources */, B3352F233CE64814AF4F7F26 /* DocumentArchiveTests.swift in Sources */, C2022F6C640D4620B9465877 /* ImportProcessingTests.swift in Sources */, 719E166CF7BC4E618AE9BD7E /* CropQualityTests.swift in Sources */, 69322F8373E54B7A92E94D16 /* LayoutTextExporterTests.swift in Sources */, 300000000000000000000008 /* AutoCaptureGateTests.swift in Sources */, 6101A9F0A4D14B8CACDE0AD0 /* PageImageProcessorTests.swift in Sources */, 32ED163A569B49899A51FE1A /* RecycleBinTests.swift in Sources */, 60D4F1B946944DAEBA7C260E /* OCRProcessingTests.swift in Sources */);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		900000000000000000000001 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 600000000000000000000001 /* PageFlow */; targetProxy = A00000000000000000000001 /* PBXContainerItemProxy */; };
+/* End PBXTargetDependency section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		3A0000000000000000000001 /* onnxruntime-swift-package-manager */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/microsoft/onnxruntime-swift-package-manager";
+			requirement = {kind = exactVersion; version = 1.24.2; };
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		3B0000000000000000000001 /* onnxruntime */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 3A0000000000000000000001 /* onnxruntime-swift-package-manager */;
+			productName = onnxruntime;
+		};
+/* End XCSwiftPackageProductDependency section */
+
+/* Begin XCBuildConfiguration section */
+		700000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		700000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		700000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PageFlow/Info.plist;
+				MARKETING_VERSION = 0.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.juanye.pageflow;
+				PRODUCT_MODULE_NAME = PageFlow;
+				PRODUCT_NAME = PageFlow;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		700000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = PageFlow/Info.plist;
+				MARKETING_VERSION = 0.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.juanye.pageflow;
+				PRODUCT_MODULE_NAME = PageFlow;
+				PRODUCT_NAME = PageFlow;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		700000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.juanye.pageflow.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PageFlow.app/PageFlow";
+			};
+			name = Debug;
+		};
+		700000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = cn.juanye.pageflow.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PageFlow.app/PageFlow";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		800000000000000000000001 /* Build configuration list for PBXProject "PageFlow" */ = {isa = XCConfigurationList; buildConfigurations = (700000000000000000000001 /* Debug */, 700000000000000000000002 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		800000000000000000000002 /* Build configuration list for PBXNativeTarget "PageFlow" */ = {isa = XCConfigurationList; buildConfigurations = (700000000000000000000003 /* Debug */, 700000000000000000000004 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		800000000000000000000003 /* Build configuration list for PBXNativeTarget "PageFlowTests" */ = {isa = XCConfigurationList; buildConfigurations = (700000000000000000000005 /* Debug */, 700000000000000000000006 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+	};
+	rootObject = 000000000000000000000001 /* Project object */;
+}

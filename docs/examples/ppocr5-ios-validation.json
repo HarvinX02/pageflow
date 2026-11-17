@@ -1,0 +1,53 @@
+{
+  "date": "2026-11-17",
+  "runNumber": 48,
+  "runID": 44079163251,
+  "url": "https://github.com/HarvinX02/pageflow-ios/actions/runs/44079163251",
+  "commit": "9d4490ac2c5f13a7e7e3297f517b178ad289b8bb",
+  "version": "0.2.1 (48)",
+  "buildEnvironment": {
+    "runner": "macos-26",
+    "architecture": "arm64",
+    "xcodeVersion": "26.6",
+    "xcodeBuild": "17F113",
+    "iOSSDK": "26.5",
+    "xcodeApplication": "/Applications/Xcode_26.6.app"
+  },
+  "tests": {
+    "executed": 174,
+    "failed": 0,
+    "ppocrTests": 31,
+    "fullPageCNENLineCount": 8,
+    "deploymentVersionRegressionTests": 9
+  },
+  "releaseArchive": "passed",
+  "signedExport": "passed",
+  "strictNestedSignatureVerification": "passed",
+  "minimumOSVerification": "passed",
+  "frameworkMinimumOSVersion": "17.0",
+  "frameworkBinaryMinimumOS": "17.0",
+  "testFlightUploaded": true,
+  "appleUploadResult": "UPLOAD SUCCEEDED with no errors",
+  "appleProcessing": {
+    "appID": "6817273407",
+    "buildID": "569e3b60-f924-4ca9-ab1c-e7c74b051e17",
+    "buildNumber": "48",
+    "marketingVersion": "0.2.1",
+    "processingState": "VALID",
+    "expired": false,
+    "uploadedDate": "2026-11-17T04:14:48-08:00",
+    "internalBuildState": "IN_BETA_TESTING",
+    "externalBuildState": "READY_FOR_BETA_SUBMISSION"
+  },
+  "previousRejectedBuild": {
+    "buildNumber": 43,
+    "errorCode": "ITMS-90208"
+  },
+  "previousPublicBuild": 38,
+  "publicStoreVersionBeforeUpdate": "0.2.0",
+  "limitations": [
+    "Simulator tests do not establish physical iPhone accuracy or throughput.",
+    "Training-side 4000-line benchmark was not rerun.",
+    "Public App Store review requires a separate submission."
+  ]
+}
