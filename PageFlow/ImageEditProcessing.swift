@@ -25,6 +25,13 @@ enum PageImageFilter: String, Codable, CaseIterable, Identifiable, Sendable {
 enum ImageEditProcessing {
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
+    // Tuned for clean paper, stronger ink, and preserved colored stamps.
+    private static let documentEnhancerAmount: Float = 0.82
+    private static let enhancementContrast: Float = 1.14
+    private static let enhancementBrightness: Float = 0.018
+    private static let enhancementSaturation: Float = 1.08
+    private static let enhancementSharpness: Float = 0.45
+
     static func validCorners(_ points: [PagePoint]) -> Bool {
         guard points.count == 4,
               points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && (0...1).contains($0.x) && (0...1).contains($0.y) })
@@ -87,17 +94,27 @@ enum ImageEditProcessing {
 
     private static func documentEnhanced(_ image: CIImage) -> CIImage {
         let extent = image.extent
-        let fallback = image.applyingFilter("CIColorControls", parameters: [
-            kCIInputContrastKey: 1.18,
-            kCIInputBrightnessKey: 0.025
-        ]).cropped(to: extent)
+        let fallback = finishDocumentEnhancement(image, extent: extent)
         guard let filter = CIFilter(name: "CIDocumentEnhancer"),
               filter.inputKeys.contains(kCIInputImageKey) else { return fallback }
         filter.setValue(image, forKey: kCIInputImageKey)
         if filter.inputKeys.contains(kCIInputAmountKey) {
-            filter.setValue(0.72, forKey: kCIInputAmountKey)
+            filter.setValue(documentEnhancerAmount, forKey: kCIInputAmountKey)
         }
         guard let output = filter.outputImage else { return fallback }
-        return output.cropped(to: extent)
+        return finishDocumentEnhancement(output, extent: extent)
+    }
+
+    private static func finishDocumentEnhancement(_ image: CIImage, extent: CGRect) -> CIImage {
+        let adjusted = image.applyingFilter("CIColorControls", parameters: [
+            kCIInputContrastKey: enhancementContrast,
+            kCIInputBrightnessKey: enhancementBrightness,
+            kCIInputSaturationKey: enhancementSaturation
+        ])
+        return adjusted
+            .applyingFilter("CISharpenLuminance", parameters: [
+                "inputSharpness": enhancementSharpness
+            ])
+            .cropped(to: extent)
     }
 }

@@ -211,4 +211,37 @@ final class PageImageProcessorTests: XCTestCase {
         XCTAssertGreaterThan(rendered.size.width, 100)
         XCTAssertGreaterThan(rendered.size.height, 100)
     }
+
+    func testEnhancedImageFilterPreservesColoredSealAndDarkInk() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 180, height: 240), format: format).image { context in
+            UIColor(red: 0.86, green: 0.84, blue: 0.78, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 180, height: 240))
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 25, y: 48, width: 110, height: 4))
+            UIColor(red: 0.72, green: 0.05, blue: 0.04, alpha: 1).setFill()
+            context.fill(CGRect(x: 124, y: 142, width: 34, height: 34))
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pageflow-enhanced-color-\(UUID().uuidString)")
+            .appendingPathExtension("jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try XCTUnwrap(image.jpegData(compressionQuality: 1)).write(to: url)
+
+        let rendered = try ImageEditProcessing.render(sourceURL: url,
+                                                      corners: PagePoint.fullPage,
+                                                      quarterTurns: 0,
+                                                      filter: .enhanced)
+        let cgImage = try XCTUnwrap(rendered.cgImage)
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8,
+                                bytesPerRow: 4, space: colorSpace,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(cgImage, in: CGRect(x: -124, y: -142, width: cgImage.width, height: cgImage.height))
+        XCTAssertGreaterThan(pixel[0], pixel[1])
+        XCTAssertGreaterThan(pixel[0], pixel[2])
+    }
 }
