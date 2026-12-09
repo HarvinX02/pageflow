@@ -6,7 +6,7 @@ on:
       runner:
         description: macOS build environment
         type: choice
-        default: macos-26
+        default: macos-15-intel
         options:
           - macos-26
           - macos-15-intel
@@ -18,7 +18,7 @@ permissions:
 jobs:
   publish:
     # App Store Connect requires iOS 26 SDK builds as of September 2026.
-    # Keep the full Vision orientation regression on the Apple Silicon image.
+    # Use the Intel image by default while GitHub's macOS arm64 capacity is constrained.
     # Build 47 hit a Vision XPC assertion on Intel after the other tests passed.
     # Intel remains an explicit diagnostic option, not the default release host.
     runs-on: ${{ inputs.runner || 'macos-26' }}
