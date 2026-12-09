@@ -211,8 +211,9 @@
 /* Begin XCRemoteSwiftPackageReference section */
 		3A0000000000000000000001 /* onnxruntime-swift-package-manager */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/microsoft/onnxruntime-swift-package-manager";
-			requirement = {kind = exactVersion; version = 1.24.2; };
+			/* Upstream is unavailable; preserve the original ONNX Runtime 1.24.2 commit. */
+			repositoryURL = "https://github.com/selim6167-lab/onnxruntime-swift-package-manager";
+			requirement = {kind = revision; revision = b7fb7f7dea8a2469e6335d95a61b8f36d0dc83b2; };
 		};
 /* End XCRemoteSwiftPackageReference section */
 
