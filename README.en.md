@@ -24,6 +24,20 @@ Choose Document scanning or Text recognition when opening the app. Tasks are sto
 
 Document scanning retains padding around detected paper and applies image enhancement after capture. Open saved scans from the top-right corner to switch between Original preview and Image enhancement. Manual corner cropping regenerates enhancement from the retained original. PDF and image-based Word exports are available. Text recognition retains its existing scanning, OCR, proofreading, and cloud enhancement tools.
 
+## December 8, 2026: image enhancement parameters for paper, text, and red stamps
+
+To address uneven paper backgrounds, soft text, and faint red stamps, the Enhancement pipeline now applies document enhancement, followed by contrast, brightness, and saturation adjustments, then luminance sharpening. The parameters were committed on the evening of December 8 and subsequently included in the December 9 test versions.
+
+| Parameter | Current value | Purpose |
+| --- | --- | --- |
+| Document enhancement `documentEnhancerAmount` | `0.82` (previously `0.72`) | Strengthen paper/content separation and reduce background discoloration. |
+| Contrast `enhancementContrast` | `1.14` | Increase tonal separation between text and paper. |
+| Brightness `enhancementBrightness` | `0.018` | Gently brighten the paper background. |
+| Saturation `enhancementSaturation` | `1.08` | Strengthen colored content, including red stamps. |
+| Sharpening `enhancementSharpness` | `0.45` | Improve text and stamp edge definition. |
+
+The color adjustments and sharpening also run when the document enhancer is unavailable or produces no output. Document scanning uses this processing after capture and manual cropping, while retaining the original separately. Saturation affects the whole image rather than red alone. The processing does not force paper backgrounds to solid white; results depend on lighting, shadows, and capture quality.
+
 ## November 16, 2026: bundled fine-tuned PP-OCRv5 becomes the default local OCR
 
 The supplied Chinese stage4 fine-tuned recognizer and official English/general baseline run offline in the app. Their original hashes match the local training artifacts. Direct PIR-to-ONNX conversion passed 30 numerical parity cases. ONNX Runtime 1.24.2, also pinned for iOS, ran all six delivery samples, including Chinese `跳蚤市场以及其` and English `DISTILLERY`.
