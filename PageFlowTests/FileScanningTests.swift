@@ -5,6 +5,26 @@ import XCTest
 @testable import PageFlow
 
 final class FileScanningTests: XCTestCase {
+    @MainActor
+    func testFullScreenImageFitsZoomsAndRefitsAfterRotation() {
+        let view = FileZoomScrollView()
+        view.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        view.display(sample())
+        view.layoutIfNeeded()
+        let fit = view.minimumZoomScale
+        XCTAssertEqual(view.zoomScale, fit, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(view.maximumZoomScale, fit * 8)
+        view.setZoomScale(fit * 3, animated: false)
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.zoomScale, fit * 3, accuracy: 0.001)
+        XCTAssertGreaterThan(view.contentSize.width, view.bounds.width)
+        view.frame = CGRect(x: 0, y: 0, width: 640, height: 320)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.zoomScale, view.minimumZoomScale, accuracy: 0.001)
+        XCTAssertEqual(view.minimumZoomScale, 0.5, accuracy: 0.001)
+    }
+
     private func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("PageFlow-file-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

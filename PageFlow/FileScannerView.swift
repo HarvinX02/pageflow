@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import QuickLook
 
 struct FileScannerView: View {
     @EnvironmentObject private var library: ScanLibrary
@@ -138,7 +139,7 @@ struct FilePagesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var enhanced = false
     @State private var exporting = false
-    @State private var sharedFile: FileShare?
+    @State private var previewFile: FileShare?
     @State private var errorMessage: String?
 
     var body: some View {
@@ -161,7 +162,7 @@ struct FilePagesView: View {
                         }.padding()
                     }
                 }
-                if exporting { ProgressView("正在生成导出文件…").padding() }
+                if exporting { ProgressView("正在准备导出预览…").padding() }
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("已扫描文件")
@@ -170,15 +171,15 @@ struct FilePagesView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() }.disabled(exporting) }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("导出 PDF", systemImage: "doc") { export(word: false) }
-                        Button("导出 Word · 扫描图片", systemImage: "doc.richtext") { export(word: true) }
+                        Button("预览并导出 PDF", systemImage: "doc") { export(word: false) }
+                        Button("预览并导出 Word · 扫描图片", systemImage: "doc.richtext") { export(word: true) }
                     } label: { Label("导出", systemImage: "square.and.arrow.up") }
                     .disabled(exporting || library.activePages.isEmpty || library.pendingCaptureCount > 0)
                 }
             }
             .environment(\.isEnabled, !exporting)
             .interactiveDismissDisabled(exporting || library.pendingCaptureCount > 0)
-            .sheet(item: $sharedFile) { ShareSheet(url: $0.url) }
+            .fullScreenCover(item: $previewFile) { FileExportPreview(url: $0.url) }
             .alert("导出未完成", isPresented: Binding(get: { errorMessage != nil },
                                                   set: { if !$0 { errorMessage = nil } })) {
                 Button("好", role: .cancel) { errorMessage = nil }
@@ -191,7 +192,7 @@ struct FilePagesView: View {
         let completion: (Result<URL, Error>) -> Void = { result in
             exporting = false
             switch result {
-            case .success(let url): sharedFile = FileShare(url: url)
+            case .success(let url): previewFile = FileShare(url: url)
             case .failure(let error): errorMessage = error.localizedDescription
             }
         }
@@ -211,14 +212,20 @@ private struct FilePageCard: View {
     let enhanced: Bool
     @State private var image: UIImage?
     @State private var showingCrop = false
+    @State private var showingPreview = false
     @State private var loaded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("第 \(number) 页").font(.headline)
             if let image {
-                Image(uiImage: image).resizable().scaledToFit()
-                    .accessibilityLabel("第 \(number) 页\(enhanced ? "增强图" : "原图")")
+                Button { showingPreview = true } label: {
+                    Image(uiImage: image).resizable().scaledToFit()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("全屏预览第 \(number) 页\(enhanced ? "增强图" : "原图")")
+                Text("点击图片全屏查看，可双指缩放或双击放大")
+                    .font(.caption).foregroundStyle(.secondary)
             } else if loaded {
                 ContentUnavailableView("无法读取图像", systemImage: "photo.badge.exclamationmark")
             } else { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
@@ -233,6 +240,9 @@ private struct FilePageCard: View {
         .padding().background(.background, in: RoundedRectangle(cornerRadius: 16))
         .task(id: "\(page.id)-\(enhanced)") { await loadPreview() }
         .sheet(isPresented: $showingCrop) { FileCropSheet(page: page) }
+        .fullScreenCover(isPresented: $showingPreview) {
+            FileImagePreview(page: page, number: number, enhanced: enhanced, initialImage: image)
+        }
     }
 
     @MainActor private func loadPreview() async {
@@ -255,6 +265,161 @@ private struct FilePageCard: View {
         guard !Task.isCancelled else { return }
         image = loaded.image
         self.loaded = true
+    }
+}
+
+private struct FileImagePreview: View {
+    @EnvironmentObject private var library: ScanLibrary
+    @Environment(\.dismiss) private var dismiss
+    let page: ScanPage
+    let number: Int
+    let enhanced: Bool
+    let initialImage: UIImage?
+    @State private var fullImage: UIImage?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let image = fullImage ?? initialImage {
+                    FileZoomableImage(image: image).ignoresSafeArea(edges: .bottom)
+                } else { ContentUnavailableView("无法读取图像", systemImage: "photo") }
+            }
+            .background(.black)
+            .navigationTitle("第 \(number) 页 · \(enhanced ? "画面增强" : "原图预览")")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
+            }
+        }
+        .task {
+            let urls = library.previewURLs(for: page)
+            let corners = page.cropCorners ?? PagePoint.fullPage
+            let turns = page.rotationQuarterTurns ?? 0
+            let result = await Task.detached(priority: .userInitiated) {
+                let image: UIImage?
+                if !enhanced, let source = urls.source {
+                    image = try? ImageEditProcessing.render(sourceURL: source, corners: corners,
+                        quarterTurns: turns, filter: .original, maximumPixels: 12_000_000)
+                } else {
+                    image = ImageEditProcessing.sourcePreview(at: urls.image, maximumSide: 6000)
+                }
+                return FilePreviewAssets(image: image)
+            }.value
+            guard !Task.isCancelled else { return }
+            fullImage = result.image
+        }
+    }
+}
+
+struct FileZoomableImage: UIViewRepresentable {
+    let image: UIImage
+    func makeUIView(context: Context) -> FileZoomScrollView { FileZoomScrollView() }
+    func updateUIView(_ view: FileZoomScrollView, context: Context) { view.display(image) }
+}
+
+final class FileZoomScrollView: UIScrollView, UIScrollViewDelegate {
+    private let imageView = UIImageView()
+    private var previousSize = CGSize.zero
+    private var needsFit = true
+
+    init() {
+        super.init(frame: .zero)
+        delegate = self
+        backgroundColor = .black
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        addSubview(imageView)
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(toggleZoom(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        addGestureRecognizer(doubleTap)
+        accessibilityLabel = "扫描图片，双指缩放，放大后拖动查看，双击切换缩放"
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func display(_ image: UIImage) {
+        guard imageView.image !== image else { return }
+        zoomScale = 1
+        imageView.image = image
+        imageView.frame = CGRect(origin: .zero, size: image.size)
+        contentSize = image.size
+        needsFit = true
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let image = imageView.image, image.size.width > 0, image.size.height > 0,
+              bounds.width > 0, bounds.height > 0 else { return }
+        if needsFit || previousSize != bounds.size {
+            previousSize = bounds.size
+            needsFit = false
+            minimumZoomScale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+            maximumZoomScale = max(minimumZoomScale * 8, 1)
+            zoomScale = minimumZoomScale
+        }
+        centerImage()
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerImage() }
+    private func centerImage() {
+        contentInset = UIEdgeInsets(top: max(0, (bounds.height - imageView.frame.height) / 2),
+            left: max(0, (bounds.width - imageView.frame.width) / 2),
+            bottom: max(0, (bounds.height - imageView.frame.height) / 2),
+            right: max(0, (bounds.width - imageView.frame.width) / 2))
+    }
+    @objc private func toggleZoom(_ gesture: UITapGestureRecognizer) {
+        if zoomScale > minimumZoomScale * 1.05 { setZoomScale(minimumZoomScale, animated: true) }
+        else {
+            let scale = min(maximumZoomScale, minimumZoomScale * 3)
+            let point = gesture.location(in: imageView)
+            zoom(to: CGRect(x: point.x - bounds.width / scale / 2,
+                            y: point.y - bounds.height / scale / 2,
+                            width: bounds.width / scale, height: bounds.height / scale), animated: true)
+        }
+    }
+}
+
+private struct FileExportPreview: View {
+    @Environment(\.dismiss) private var dismiss
+    let url: URL
+    @State private var sharing = false
+    var body: some View {
+        NavigationStack {
+            FileDocumentPreview(url: url)
+                .navigationTitle("导出预览")
+                .navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .bottom) {
+                    Text("请先检查全部页面，确认后点击右上角导出。")
+                        .font(.footnote).frame(maxWidth: .infinity).padding().background(.bar)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("返回") { dismiss() } }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("确认导出", systemImage: "square.and.arrow.up") { sharing = true }
+                    }
+                }
+                .sheet(isPresented: $sharing) { ShareSheet(url: url) }
+        }
+    }
+}
+
+private struct FileDocumentPreview: UIViewControllerRepresentable {
+    let url: URL
+    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        return controller
+    }
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+            url as NSURL
+        }
     }
 }
 

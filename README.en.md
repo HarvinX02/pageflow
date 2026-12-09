@@ -13,8 +13,10 @@ Choose **Document scanning** or **Text recognition**. The workflows keep separat
 - Detected paper receives approximately 3% padding on each side, bounded by the camera image, to help retain edge content.
 - Saves and enhances the scan region without OCR, automatic page splitting, or content trimming.
 - Open saved scans from the top-right corner and switch between Original preview and Image enhancement.
+- Tap either image for full-screen preview, with pinch zoom, panning, and double-tap zoom.
 - Manual four-corner cropping in Original preview regenerates enhancement from the retained camera original. Without manual cropping, enhancement uses the original scan region.
 - Export PDF or Word (`.docx`). Word embeds one enhanced scan image per page, preserving appearance without editable text.
+- PDF and Word open in a file preview first. Check the pages, then confirm export to save or share, or return to make adjustments.
 
 Keep all four paper corners inside the camera image. An outline appears only when paper is detected. Content outside the camera image cannot be recovered.
 
