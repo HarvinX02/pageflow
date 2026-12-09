@@ -12,6 +12,16 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. Capture, default fine-tuned PP-OCRv5 recognition, and duplicate decisions run on-device. Optional MiniCPM or SoMark OXR cloud enhancement requires explicit upload consent; MiniCPM needs a user-provided API key, while OXR Free Preview needs no key. Enhanced documents preview tables, formulas, and embedded figures, with PDF viewing/sharing and static HTML, Markdown, and JSON exports.
 
 
+## December 10, 2026: Android APK and a unified pageflow repository
+
+The repository now contains both platforms: iOS sources remain in `PageFlow/`, and Android sources are in `Android/`.
+
+Android installer: [PageFlow-Android-0.2.2.apk](./PageFlow-Android-0.2.2.apk). Version `0.2.2-android.3` supports ARM64 phones running Android 8.0 or later. Open the downloaded APK on the phone and follow Android's installation permission prompt. The existing Android package ID and signing identity are retained for upgrades that preserve scan data.
+
+Android adds the Document scanning / Text recognition start screen, separate tasks, padded paper detection, automatic image enhancement, original/enhanced tabs, manual cropping with regenerated enhancement, full-screen image zoom, and preview confirmation before PDF or image-based Word export. Word content is previewed as a PDF using the same scan images and page sequence; margins may vary in external Word viewers.
+
+Android uses OpenCV background normalization with blend strength `0.82`, contrast `1.14`, brightness `0.018`, saturation `1.08`, and luminance sharpening `0.45`. iOS uses Core Image; the implementations differ and do not promise pixel-identical results. Existing Android local OCR, proofreading, cloud recognition, and related exports remain available.
+
 ## December 9, 2026: full-screen image previews and export confirmation
 
 Tap original, manually cropped, or enhanced document scans to view them full screen. Pinch to zoom, pan to inspect details, or double-tap to change zoom. Higher-resolution images load on demand to help inspect text, stamps, and page edges.

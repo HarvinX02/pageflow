@@ -10,6 +10,12 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
 import cn.juanye.pageflow.data.*
 import cn.juanye.pageflow.image.ImageEditProcessing
 import cn.juanye.pageflow.model.*
@@ -17,6 +23,7 @@ import cn.juanye.pageflow.scan.ScanCapturePayload
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
 import org.junit.runner.RunWith
 import org.opencv.android.OpenCVLoader
 import java.io.ByteArrayOutputStream
@@ -29,6 +36,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 @RunWith(AndroidJUnit4::class)
 class FileScanningTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
 
@@ -133,21 +141,11 @@ class FileScanningTest {
     }
 
     @Test fun homeScreenShowsBothWorkflows() {
-        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        instrumentation.waitForIdleSync()
-        // Wait for Compose semantics to reach Android accessibility.
-        val end = System.currentTimeMillis() + 15000
-        var found = false
-        while (System.currentTimeMillis() < end) {
-            val root = instrumentation.uiAutomation.rootInActiveWindow
-            if (root != null && root.findAccessibilityNodeInfosByText("文件扫描").isNotEmpty() && root.findAccessibilityNodeInfosByText("文字识别").isNotEmpty()) { found = true; break }
-            Thread.sleep(200)
-        }
-        assertTrue("Both workflow choices must be visible", found)
-        val screenshot = instrumentation.uiAutomation.takeScreenshot()
-        assertNotNull(screenshot)
+        compose.onNodeWithText("文件扫描").assertIsDisplayed()
+        compose.onNodeWithText("文字识别").assertIsDisplayed()
+        val screenshot = compose.onRoot().captureToImage().asAndroidBitmap()
+        assertTrue(screenshot.width > 300)
         val output = File(context.getExternalFilesDir(null), "review-home.png")
         output.outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        instrumentation.runOnMainSync { activity.finish() }
     }
 }

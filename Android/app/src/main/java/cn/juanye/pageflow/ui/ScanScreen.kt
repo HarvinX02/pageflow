@@ -228,7 +228,7 @@ fun ScanScreen(library: ScanLibrary, scanner: CameraScanner, nav: Navigator, doc
                     }
                 }
                 ToolButton(Icons.Default.Folder, "任务", iconRotation, !sc.isCapturing && lib.pendingCaptureCount == 0) { nav.push(if (documentMode) Screen.FileTasks else Screen.Documents) }
-                ToolButton(Icons.Default.Check, "完成", iconRotation, lib.activePages.isNotEmpty()) {
+                ToolButton(Icons.Default.Check, "完成", iconRotation, lib.activePages.isNotEmpty() && !sc.isCapturing && lib.pendingCaptureCount == 0) {
                     scanner.setAutoEnabled(false)
                     if (documentMode) nav.push(Screen.FilePages) else showFinish = true
                 }

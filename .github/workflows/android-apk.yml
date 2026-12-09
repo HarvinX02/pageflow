@@ -33,7 +33,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           working-directory: Android
-          script: ./gradlew connectedDebugAndroidTest --console=plain
+          script: bash tools/emulator-tests.sh
       - name: Collect review screenshots
         if: always()
         run: |
