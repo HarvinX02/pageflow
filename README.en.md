@@ -7,6 +7,15 @@
 
 [Full build history](CHANGELOG.md) · [App source and reproducible build guide](docs/APP_REPRODUCIBILITY.md)
 
+## Start screen
+
+Choose **Document scanning** or **Text recognition**. Each workflow keeps separate tasks; existing tasks remain in text recognition.
+
+- Document scanning saves the detected region with approximately 3% padding on each side, bounded by the camera image, then applies image enhancement without OCR, page splitting, or content trimming. Saved files have Original preview and Image enhancement tabs. Manual corner cropping regenerates the enhanced image from the retained camera original. Export enhanced scans as PDF or image-based Word (`.docx`), one image per page without editable OCR text.
+- Text recognition retains the existing scanning, OCR, proofreading, image editing, cloud enhancement, and export tools.
+
+Document scanning draws an outline only for detected paper. Keep all four corners inside the camera image; content outside the image cannot be recovered.
+
 An iPhone client for continuous book-page and document scanning. Choose single-page or two-page-spread mode, tap **Start scanning**, and the rear camera continuously analyzes the scene. It captures a high-quality image when a page is stable, then continues after a new page is turned without requiring a shutter tap per page.
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. Capture, default fine-tuned PP-OCRv5 recognition, and duplicate decisions run on-device. Optional MiniCPM or SoMark OXR cloud enhancement requires explicit upload consent; MiniCPM needs a user-provided API key, while OXR Free Preview needs no key. Enhanced documents preview tables, formulas, and embedded figures, with PDF viewing/sharing and static HTML, Markdown, and JSON exports.

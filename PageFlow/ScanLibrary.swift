@@ -84,6 +84,12 @@ struct ScanPage: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+enum ScanWorkflow: String, Codable, CaseIterable, Identifiable, Hashable, Sendable {
+    case documentScan, textRecognition
+    var id: String { rawValue }
+    var title: String { self == .documentScan ? "文件扫描" : "文字识别" }
+}
+
 struct ScanDocument: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var title: String
@@ -93,14 +99,16 @@ struct ScanDocument: Identifiable, Codable, Equatable, Sendable {
     // Includes recycled pages, so restoring subsets also restores their original order.
     var pageOrder: [UUID]? = nil
     var tags: [String] = []
+    var workflow: ScanWorkflow = .textRecognition
 
     init(id: UUID, title: String, createdAt: Date, pages: [ScanPage], watermarkText: String?,
-         pageOrder: [UUID]? = nil, tags: [String] = []) {
+         pageOrder: [UUID]? = nil, tags: [String] = [], workflow: ScanWorkflow = .textRecognition) {
         self.id = id; self.title = title; self.createdAt = createdAt; self.pages = pages
         self.watermarkText = watermarkText; self.pageOrder = pageOrder; self.tags = tags
+        self.workflow = workflow
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, createdAt, pages, watermarkText, pageOrder, tags }
+    private enum CodingKeys: String, CodingKey { case id, title, createdAt, pages, watermarkText, pageOrder, tags, workflow }
     init(from decoder: Decoder) throws {
         let v = try decoder.container(keyedBy: CodingKeys.self)
         id = try v.decode(UUID.self, forKey: .id)
@@ -110,6 +118,7 @@ struct ScanDocument: Identifiable, Codable, Equatable, Sendable {
         watermarkText = try v.decodeIfPresent(String.self, forKey: .watermarkText)
         pageOrder = try v.decodeIfPresent([UUID].self, forKey: .pageOrder)
         tags = try v.decodeIfPresent([String].self, forKey: .tags) ?? []
+        workflow = try v.decodeIfPresent(ScanWorkflow.self, forKey: .workflow) ?? .textRecognition
     }
 }
 
@@ -141,6 +150,7 @@ struct RecycledScanItem: Identifiable, Codable, Equatable, Sendable {
     let watermarkText: String?
     let documentPageOrder: [UUID]
     var documentTags: [String]? = nil
+    var documentWorkflow: ScanWorkflow? = nil
 }
 
 enum PDFPaper: String, CaseIterable, Identifiable, Sendable {
@@ -344,7 +354,8 @@ final class ScanLibrary: ObservableObject {
                             id: UUID(), page: document.pages[position], documentID: document.id,
                             documentTitle: document.title, originalIndex: position, deletedAt: Date(), reason: .replaced,
                             documentCreatedAt: document.createdAt, watermarkText: document.watermarkText,
-                            documentPageOrder: document.pageOrder ?? document.pages.map(\.id), documentTags: document.tags))
+                            documentPageOrder: document.pageOrder ?? document.pages.map(\.id), documentTags: document.tags,
+                            documentWorkflow: document.workflow))
                         var order = document.pageOrder ?? document.pages.map(\.id)
                         order.insert(contentsOf: pages.map(\.id), at: min((order.firstIndex(of: targetID) ?? position) + 1, order.count))
                         storedDocuments[index].pageOrder = order
@@ -398,12 +409,14 @@ final class ScanLibrary: ObservableObject {
     }
 
     @discardableResult
-    func createDocument() -> UUID {
+    func createDocument(workflow: ScanWorkflow = .textRecognition) -> UUID {
         let id = UUID()
         guard !persistenceLocked else { return id }
         let oldDocuments = documents
         let oldActiveID = activeDocumentID
-        let document = newDocument(id: id)
+        var document = newDocument(id: id)
+        document.workflow = workflow
+        if workflow == .documentScan { document.title = "文件 " + document.title }
         documents.insert(document, at: 0)
         activeDocumentID = id
         if !queueIndexSave() {
@@ -411,6 +424,15 @@ final class ScanLibrary: ObservableObject {
             activeDocumentID = oldActiveID
         }
         return id
+    }
+
+    func openWorkflow(_ workflow: ScanWorkflow) {
+        if activeDocument?.workflow == workflow { return }
+        if let document = documents.first(where: { $0.workflow == workflow }) {
+            selectDocument(document.id)
+        } else {
+            createDocument(workflow: workflow)
+        }
     }
 
     func selectDocument(_ id: UUID) {
@@ -634,7 +656,8 @@ final class ScanLibrary: ObservableObject {
                 documents.insert(ScanDocument(
                     id: item.documentID, title: item.documentTitle,
                     createdAt: item.documentCreatedAt, pages: [], watermarkText: item.watermarkText,
-                    pageOrder: item.documentPageOrder, tags: item.documentTags ?? []
+                    pageOrder: item.documentPageOrder, tags: item.documentTags ?? [],
+                    workflow: item.documentWorkflow ?? .textRecognition
                 ), at: 0)
             }
             guard let index = documents.firstIndex(where: { $0.id == item.documentID }) else { continue }
@@ -761,7 +784,7 @@ final class ScanLibrary: ObservableObject {
             completion(.failure(ScanLibraryError.invalidImage)); return
         }
         let turns = quarterTurns ?? oldPage.rotationQuarterTurns ?? 0
-        let chosenFilter = filter ?? oldPage.imageFilter ?? .original
+        let chosenFilter: PageImageFilter = document.workflow == .documentScan ? .enhanced : (filter ?? oldPage.imageFilter ?? .original)
         pendingCaptureCount += 1
         pendingCapturesByDocument[document.id, default: 0] += 1
         let directory = pagesURL
@@ -1018,12 +1041,13 @@ final class ScanLibrary: ObservableObject {
         for value in allPages.compactMap({ pageIDs[$0.id] }) where !order.contains(value) { order.append(value) }
         let document = ScanDocument(id: id, title: manifest.document.title + " · 恢复", createdAt: manifest.document.createdAt,
                                     pages: manifest.document.pages.map(mapped), watermarkText: manifest.document.watermarkText,
-                                    pageOrder: order, tags: manifest.document.tags)
+                                    pageOrder: order, tags: manifest.document.tags, workflow: manifest.document.workflow)
         let recycled = manifest.recycledItems.map { item in
             RecycledScanItem(id: UUID(), page: mapped(item.page), documentID: id, documentTitle: document.title,
                              originalIndex: item.originalIndex, deletedAt: item.deletedAt, reason: item.reason,
                              documentCreatedAt: document.createdAt, watermarkText: item.watermarkText,
-                             documentPageOrder: order, documentTags: document.tags)
+                             documentPageOrder: order, documentTags: document.tags,
+                             documentWorkflow: item.documentWorkflow)
         }
         return (document, recycled, files)
     }
@@ -1194,6 +1218,22 @@ final class ScanLibrary: ObservableObject {
             DispatchQueue.main.sync {
                 MainActor.assumeIsolated { completion(result) }
             }
+        }
+    }
+
+    func enqueueImageWordExport(completion: @escaping (Result<URL, Error>) -> Void) {
+        guard pendingCaptureCount == 0 else { completion(.failure(ScanLibraryError.captureInProgress)); return }
+        guard let document = activeDocument else { completion(.failure(ScanLibraryError.noActiveDocument)); return }
+        guard !document.pages.isEmpty else { completion(.failure(ScanLibraryError.emptyDocument)); return }
+        let directory = pagesURL
+        let destination = exportFileURL(for: document, extension: "docx")
+        exportQueue.addOperation {
+            let result: Result<URL, Error>
+            do {
+                try ImageWordExporter.write(document, pagesURL: directory, to: destination)
+                result = .success(destination)
+            } catch { result = .failure(error) }
+            DispatchQueue.main.sync { MainActor.assumeIsolated { completion(result) } }
         }
     }
 
@@ -1371,7 +1411,8 @@ final class ScanLibrary: ObservableObject {
             originalIndex: (document.pageOrder ?? document.pages.map(\.id)).firstIndex(of: page.id) ?? index,
             deletedAt: Date(), reason: reason,
             documentCreatedAt: document.createdAt, watermarkText: document.watermarkText,
-            documentPageOrder: document.pageOrder ?? document.pages.map(\.id), documentTags: document.tags
+            documentPageOrder: document.pageOrder ?? document.pages.map(\.id), documentTags: document.tags,
+            documentWorkflow: document.workflow
         )
     }
 
@@ -1525,6 +1566,7 @@ final class ScanLibrary: ObservableObject {
     }
 
     private func scheduleOCR(for page: ScanPage) {
+        guard documents.first(where: { $0.pages.contains(where: { $0.id == page.id }) })?.workflow != .documentScan else { return }
         let pageURL = imageURL(for: page)
         let pageID = page.id
         let engine = LocalOCREngine.current
@@ -1716,6 +1758,20 @@ private enum CaptureStorage {
                                                  sourceFallback: fallback))
             .write(to: recoveryURL, options: .atomic)
         try payload.originalData.write(to: directory.appendingPathComponent(sourceName), options: .atomic)
+        if document.workflow == .documentScan {
+            // File scans retain the selected camera region without OCR-driven trimming or splitting.
+            let id = UUID()
+            let page = ScanPage(id: id, capturedAt: Date(), imageFileName: "\(id.uuidString).jpg",
+                                recognizedText: nil, sourceImageFileName: sourceName,
+                                cropCorners: payload.greenCorners, imageFilter: .enhanced)
+            try JSONEncoder().encode(CaptureRecovery(document: document, pages: [page], replacementPageID: replacing,
+                                                     sourceFallback: fallback))
+                .write(to: recoveryURL, options: .atomic)
+            let image = try ImageEditProcessing.render(sourceURL: directory.appendingPathComponent(sourceName),
+                                                       corners: payload.greenCorners, quarterTurns: 0, filter: .enhanced)
+            try write(image, as: page, in: directory)
+            return PreparedCapture(pages: [page], warning: nil)
+        }
         let images = try PageImageProcessor.prepareWithRegions(payload.croppedImage, splitSpread: replacing == nil && payload.splitSpread)
         var pages: [ScanPage] = []
 

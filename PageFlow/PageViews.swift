@@ -26,6 +26,7 @@ struct PageThumbnail: View {
 }
 
 struct DocumentLibraryView: View {
+    var workflow: ScanWorkflow = .textRecognition
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var renaming = false
@@ -41,8 +42,9 @@ struct DocumentLibraryView: View {
     @State private var searching = false
 
     private var filteredDocuments: [ScanDocument] {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? library.documents : library.documents.filter { searchResultIDs.contains($0.id) }
+        library.documents.filter {
+            $0.workflow == workflow && (searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || searchResultIDs.contains($0.id))
+        }
     }
 
     var body: some View {
@@ -148,7 +150,7 @@ struct DocumentLibraryView: View {
                 .accessibilityLabel("删除当前扫描任务")
                 .disabled(library.activeDocument == nil || library.pendingCaptureCount > 0 || library.isImporting)
             Button {
-                library.createDocument()
+                library.createDocument(workflow: workflow)
                 dismiss()
             } label: { Image(systemName: "plus") }
             .accessibilityLabel("新建扫描任务")

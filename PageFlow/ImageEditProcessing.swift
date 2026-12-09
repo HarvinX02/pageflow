@@ -58,7 +58,7 @@ enum ImageEditProcessing {
     }
 
     static func render(sourceURL: URL, corners: [PagePoint], quarterTurns: Int,
-                       filter: PageImageFilter) throws -> UIImage {
+                       filter: PageImageFilter, maximumPixels: Double = 20_000_000) throws -> UIImage {
         guard validCorners(corners),
               var image = CIImage(contentsOf: sourceURL, options: [.applyOrientationProperty: true])
         else { throw ScanLibraryError.invalidImage }
@@ -86,7 +86,7 @@ enum ImageEditProcessing {
         guard extent.width.isFinite, extent.height.isFinite, extent.width > 1, extent.height > 1 else {
             throw ScanLibraryError.invalidImage
         }
-        let scale = min(1, sqrt(20_000_000 / (extent.width * extent.height)))
+        let scale = min(1, sqrt(CGFloat(max(1, maximumPixels)) / (extent.width * extent.height)))
         if scale < 1 { image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
         guard let bitmap = context.createCGImage(image, from: image.extent) else { throw ScanLibraryError.invalidImage }
         return UIImage(cgImage: bitmap)
