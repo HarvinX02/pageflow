@@ -18,9 +18,8 @@ permissions:
 jobs:
   publish:
     # App Store Connect requires iOS 26 SDK builds as of September 2026.
-    # Keep the full Vision orientation regression on the Apple Silicon image.
-    # Build 47 hit a Vision XPC assertion on Intel after the other tests passed.
-    # Intel remains an explicit diagnostic option, not the default release host.
+    # Builds 47 and 54 hit a Vision XPC assertion in the Intel simulator.
+    # Keep Intel available for diagnostics; use Apple Silicon for release tests.
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 45
     env:
@@ -31,6 +30,16 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
+      # SwiftPM resolves the ONNX Runtime package through GitHub. Configure
+      # the short-lived Actions token so dependency resolution never prompts
+      # for credentials on the hosted runner.
+      - name: Configure GitHub authentication for Swift packages
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
 
       - name: Select Xcode 26 on the alternate runner
         if: startsWith(inputs.runner, 'macos-15')

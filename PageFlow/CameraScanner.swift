@@ -233,6 +233,20 @@ public struct ScanCapturePayload: @unchecked Sendable {
 
 /// Normalized coordinates refer to the oriented camera image, with the origin at bottom left.
 enum ScannerCropGeometry {
+    /// An enclosing rectangle retains even skewed paper corners; the extra border is intentional.
+    static func paddedDocumentRegion(_ corners: [CGPoint]) -> [CGPoint]? {
+        guard corners.count == 4, corners.allSatisfy({ $0.x.isFinite && $0.y.isFinite &&
+            (0...1).contains($0.x) && (0...1).contains($0.y) }) else { return nil }
+        let xs = corners.map(\.x), ys = corners.map(\.y)
+        let left = xs.min()!, right = xs.max()!, bottom = ys.min()!, top = ys.max()!
+        guard right > left, top > bottom else { return nil }
+        let dx = (right - left) * 0.03, dy = (top - bottom) * 0.03
+        return [CGPoint(x: max(0, left - dx), y: min(1, top + dy)),
+                CGPoint(x: min(1, right + dx), y: min(1, top + dy)),
+                CGPoint(x: min(1, right + dx), y: max(0, bottom - dy)),
+                CGPoint(x: max(0, left - dx), y: max(0, bottom - dy))]
+    }
+
     static func photoCorners(_ corners: [CGPoint], videoAspect: CGFloat, photoAspect: CGFloat) -> [CGPoint] {
         guard corners.count == 4, videoAspect.isFinite, photoAspect.isFinite,
               videoAspect > 0, photoAspect > 0 else { return [] }
@@ -315,6 +329,9 @@ public final class CameraScanner: ObservableObject {
     }
     @Published public var scansSpread = true {
         didSet { pipeline.setScansSpread(scansSpread) }
+    }
+    var documentScanEnabled = false {
+        didSet { pipeline.setDocumentScanEnabled(documentScanEnabled) }
     }
     @Published private(set) var frameOrientation = ScannerFrameOrientation.portrait
     @Published var orientationMode = ScannerOrientationMode.automatic {
@@ -509,6 +526,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
     private var autoEnabled = false
     private var storageBusy = false
     private var scansSpread = true
+    private var documentScanEnabled = false
     private var frameOrientation = ScannerFrameOrientation.portrait
     private var pendingFrameOrientation: ScannerFrameOrientation?
     private var activeToken: UUID?
@@ -613,6 +631,16 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
             if !busy { lastOutcome = nil }
             emit(.status(busy ? "正在保存扫描页" :
                 (autoEnabled ? "将书页放入取景框" : "自动扫描已暂停")))
+        }
+    }
+
+    func setDocumentScanEnabled(_ enabled: Bool) {
+        analysisQueue.async { [self] in
+            documentScanEnabled = enabled
+            gate.reset()
+            captureRegion = nil
+            lastDetectedFrame = nil
+            emit(.outline(nil, frameOrientation))
         }
     }
 
@@ -814,7 +842,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
                 }
             }
             missingRectangleFrames = frame == nil ? missingRectangleFrames + 1 : 0
-            if frame == nil && scansSpread {
+            if frame == nil && scansSpread && !documentScanEnabled {
                 if missingRectangleFrames >= 2 && timestamp - lastTextCheckTime >= 0.9 {
                     lastTextCheckTime = timestamp
                     // Geometry is enough here; the fast OCR recognizer may not support
@@ -858,7 +886,7 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         if detectedBoundary { lastDetectedFrame = frame }
         frame?.cameraIsFocusing = cameraDevice?.isAdjustingFocus ?? false
 
-        if frame != nil && timestamp - lastLiveTextCheckTime >= 0.35 {
+        if frame != nil && !documentScanEnabled && timestamp - lastLiveTextCheckTime >= 0.35 {
             lastLiveTextCheckTime = timestamp
             lastLiveOpening = liveTextOpening(pixelBuffer: pixelBuffer, orientation: orientation)
         }
@@ -1001,6 +1029,20 @@ private final class CameraCapturePipeline: NSObject, AVCaptureVideoDataOutputSam
         func corners(_ rectangle: VNRectangleObservation) -> [CGPoint] {
             [rectangle.topLeft, rectangle.topRight,
              rectangle.bottomRight, rectangle.bottomLeft]
+        }
+        if documentScanEnabled {
+            // File scanning accepts either paper orientation and never substitutes a fixed frame.
+            let candidates = rectangles.filter {
+                $0.boundingBox.contains(CGPoint(x: 0.5, y: 0.5)) &&
+                $0.boundingBox.width * $0.boundingBox.height >= 0.12
+            }
+            guard let paper = candidates.max(by: {
+                $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height
+            }), let padded = ScannerCropGeometry.paddedDocumentRegion(corners(paper)) else {
+                detectionHint = "未找到纸张边缘，请让整张纸和四个角进入画面"
+                return nil
+            }
+            return (padded, true, false)
         }
         let fullFrame = [
             CGPoint(x: 0.04, y: 0.96), CGPoint(x: 0.96, y: 0.96),

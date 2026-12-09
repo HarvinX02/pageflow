@@ -211,4 +211,58 @@ final class PageImageProcessorTests: XCTestCase {
         XCTAssertGreaterThan(rendered.size.width, 100)
         XCTAssertGreaterThan(rendered.size.height, 100)
     }
+
+    func testEnhancedImageFilterPreservesColoredSealAndDarkInk() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 180, height: 240), format: format).image { context in
+            UIColor(red: 0.86, green: 0.84, blue: 0.78, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 180, height: 240))
+            UIColor.black.setFill()
+            context.fill(CGRect(x: 25, y: 48, width: 110, height: 4))
+            UIColor(red: 0.72, green: 0.05, blue: 0.04, alpha: 1).setFill()
+            context.fill(CGRect(x: 124, y: 142, width: 34, height: 34))
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pageflow-enhanced-color-\(UUID().uuidString)")
+            .appendingPathExtension("jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try XCTUnwrap(image.jpegData(compressionQuality: 1)).write(to: url)
+
+        let original = try ImageEditProcessing.render(sourceURL: url,
+                                                      corners: PagePoint.fullPage,
+                                                      quarterTurns: 0,
+                                                      filter: .original)
+        let originalSeal = try samplePixel(try XCTUnwrap(original.cgImage), x: 141.0 / 180, y: 159.0 / 240)
+        XCTAssertGreaterThan(originalSeal[0], originalSeal[1])
+        XCTAssertGreaterThan(originalSeal[0], originalSeal[2])
+
+        let rendered = try ImageEditProcessing.render(sourceURL: url,
+                                                      corners: PagePoint.fullPage,
+                                                      quarterTurns: 0,
+                                                      filter: .enhanced)
+        let cgImage = try XCTUnwrap(rendered.cgImage)
+        let pixel = try samplePixel(cgImage, x: 141.0 / 180, y: 159.0 / 240)
+        XCTAssertGreaterThan(pixel[0], pixel[1])
+        XCTAssertGreaterThan(pixel[0], pixel[2])
+    }
+
+    private func samplePixel(_ image: CGImage, x: CGFloat, y: CGFloat) throws -> [UInt8] {
+        // CGImage crops use image coordinates from the top left. Crop the seal's
+        // interior before drawing so the CGContext's bottom-left origin is irrelevant.
+        let sample = try XCTUnwrap(image.cropping(to: CGRect(x: (CGFloat(image.width) * x).rounded(.down),
+                                                           y: (CGFloat(image.height) * y).rounded(.down),
+                                                           width: 1, height: 1)))
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1,
+                                                 bitsPerComponent: 8, bytesPerRow: 4, space: colorSpace,
+                                                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue
+                                                    | CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return pixel
+    }
 }
