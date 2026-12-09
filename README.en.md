@@ -1,3 +1,90 @@
+<p align="center">
+  <img src=".github/assets/pageflow-cover.svg" alt="PageFlow · Capture. Refine. Keep." width="100%">
+</p>
+
+<h1 align="center">PageFlow · 卷页扫描</h1>
+
+<p align="center">Keep the page. Take the content with you.<br>Document scanning, image enhancement, and text recognition for paper and books.</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
+  <img alt="iOS 17+" src="https://img.shields.io/badge/iOS-17%2B-172B4D?style=flat-square">
+  <img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-172B4D?style=flat-square">
+  <img alt="Android ARM64" src="https://img.shields.io/badge/APK-ARM64-B74738?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#download">Download</a> · <a href="#workflows">Workflows</a> · <a href="#updates">What's new</a> · <a href="#documentation">Documentation</a> · <a href="#archive">Full record</a>
+</p>
+
+---
+
+<a id="download"></a>
+
+## Start here
+
+| Platform | Get PageFlow | Requirements |
+| :--- | :--- | :--- |
+| **Android** | **[↓ Download APK · 0.2.2-android.3](https://github.com/HarvinX02/pageflow/raw/refs/heads/main/PageFlow-Android-0.2.2.apk)** | Android 8.0+ · ARM64 · about 95 MB |
+| **iOS** | [iOS source](PageFlow/) is available here; installation and test access follow the existing distribution channels | iOS 17+ |
+
+The Android APK is also in the repository root. Open it on your phone and follow the installation permission prompt. The existing package ID and signing identity are retained for upgrades. Export a backup before uninstalling.
+
+<a id="workflows"></a>
+
+## One app. Two ways to work.
+
+| 01 · Document scanning | 02 · Text recognition |
+| :--- | :--- |
+| **Keep the page's appearance, with a clearer image.** | **Turn book pages into text you can organize.** |
+| Capture with a margin around the detected page, then enhance automatically. | Continuous capture, on-device OCR, and image/text comparison. |
+| Switch between originals and enhanced images; crop four corners and regenerate. | Keep existing correction, search, tags, and optional cloud enhancement. |
+| Tap images for full-screen viewing, zoom, and pan. | Local recognition needs no upload; cloud recognition requires consent. |
+| Preview before exporting image-based **Word / PDF**. | Export text, images, and enhanced documents through the corresponding tools. |
+
+**Document scanning:** Choose → Capture → Inspect / crop → Enhance → Preview and export.
+
+**Text recognition:** Choose → Capture continuously → Recognize locally → Review → Organize and export.
+
+> Word embeds one scan image per page; it does not contain editable OCR text. Android previews Word image content using a PDF with the same images and page order. Margins may differ in an external Word reader.
+
+<a id="updates"></a>
+
+## What's new
+
+| Date | Change |
+| :--- | :--- |
+| **2026.12.10** | Unified iOS and Android in `pageflow`, with an Android APK and both scanning workflows. |
+| **2026.12.09** | Start screen, dedicated document scanning, full-screen zoom, and export confirmation. |
+| **2026.12.08** | Enhancement adjustments for background noise, text edges, and red stamps. |
+
+Enhancement settings: background **0.82** · contrast **1.14** · brightness **0.018** · saturation **1.08** · sharpening **0.45**. iOS uses Core Image and Android uses OpenCV; their output differs. The background is not forcibly replaced with pure white. Parameter details and limits remain in the full record below.
+
+<a id="documentation"></a>
+
+## Find your way around
+
+| Destination | Contents |
+| :--- | :--- |
+| [iOS source](PageFlow/) · [Android source](Android/) | Platform implementations |
+| [Version record](CHANGELOG.md) | Iteration index |
+| [Privacy](docs/PRIVACY.md) | Local data, cloud consent, and credentials |
+| [Local OCR](docs/PPOCRV5_LOCAL_INTEGRATION.md) | PP-OCRv5 sources, integration, and validation |
+| [MiniCPM](docs/MINICPM_OCR_INTEGRATION.md) · [SoMark OXR](docs/OXR_INTEGRATION_AND_COMPARISON.md) | Optional cloud recognition and its limits |
+| [Earlier implementation notes](IMPLEMENTATION_AND_ITERATION.md) | Original design and iteration context |
+
+<a id="archive"></a>
+
+## Full record, when you need it
+
+All previous content is preserved below. Dated records describe implementation and validation at that time; historical version numbers are not the current version. Refer to the overview and recent updates for platform differences.
+
+<details>
+<summary><strong>Original project introduction</strong></summary>
+
 # PageFlow
 
 <p>
@@ -11,6 +98,10 @@ An iPhone client for continuous book-page and document scanning. Choose single-p
 
 PageFlow supports iOS 17+, single pages and spreads, portrait and landscape scanning, continuous page turns, retained originals, manual corner/rotation/color edits, image/text comparison, line correction, search/tags, photo/PDF imports, document backups, OCR paragraph reconstruction, header/footer filtering, watermark-text filtering, recoverable page/job deletion, text and image PDF previews, separate images, stitched images, and TXT export. Capture, default fine-tuned PP-OCRv5 recognition, and duplicate decisions run on-device. Optional MiniCPM or SoMark OXR cloud enhancement requires explicit upload consent; MiniCPM needs a user-provided API key, while OXR Free Preview needs no key. Enhanced documents preview tables, formulas, and embedded figures, with PDF viewing/sharing and static HTML, Markdown, and JSON exports.
 
+</details>
+
+<details>
+<summary><strong>Recent features and complete iteration history</strong></summary>
 
 ## December 10, 2026: Android APK and a unified pageflow repository
 
@@ -134,6 +225,11 @@ Re-export existing documents to apply new typography; recognition improvements r
 
 Open the header **… → Scan orientation** for automatic/fixed landscape; in portrait, use the top-right down chevron to hide bottom controls and the lower-right up chevron to restore them. Clockwise landscape puts the toolbar at the top, Start/Pause at the bottom and status on the right; counterclockwise puts them at the bottom, top and left, with corresponding icon rotation. Review candidates and recovered rows in **Pages → Compare / Line correction**; choose **Finish → Original-layout text PDF preview** and inspect before sharing. Bulk reprocessing protects manual corrections; confirmed single-page recognition replaces that page's edits.
 
+</details>
+
+<details>
+<summary><strong>Usage workflow</strong></summary>
+
 ## Workflow
 
 1. Open the app, allow camera access, and select **Single page** or **Two-page spread**.
@@ -145,6 +241,11 @@ Open the header **… → Scan orientation** for automatic/fixed landscape; in p
 7. Tap **Finish** and choose text PDF (A4/A5), scan-image PDF, stitched images, or individual images. Preview before sharing. TXT can be exported directly. Image outputs wait for photo storage but do not require successful OCR.
 8. Open **Recycle Bin** from Scan Jobs or the Pages menu. Inspect the reason, image, and text; select multiple items to restore or confirm permanent deletion.
 9. For existing documents, use **Reprocess OCR** in Pages to apply the new ordering and marginal-text rules. Bulk processing preserves manually edited text; confirmed single-page recognition can replace an edit.
+
+</details>
+
+<details>
+<summary><strong>Feature details and earlier records</strong></summary>
 
 ## September 30, 2026 iteration (historical baseline)
 
@@ -305,6 +406,11 @@ A single `.pageflowbackup` contains document metadata, ordering, recognized text
 
 Planar perspective correction and gutter splitting remove surroundings and retain sequence but cannot flatten a curved book surface. The next evaluation should measure baseline curvature on thick-book samples, compare text-baseline mesh warping with learned models, and accept a method only when glyph preservation, latency and memory are adequate. DOCX requires paragraph/style reconstruction; XLSX requires reliable row/column/cell structure. Changing a text file's extension provides neither. Cloud sync also needs accounts, conflict resolution and privacy design. These are evaluated follow-up directions, not shipped features in this iteration.
 
+</details>
+
+<details>
+<summary><strong>Module index and validation limits</strong></summary>
+
 ## Module map
 
 | File | Responsibility |
@@ -353,3 +459,5 @@ README is the primary record of features, principles, and validation. Every func
 5. New limits, parameter changes, or incomplete plans, so planned work is never presented as shipped.
 
 The earlier Chinese iteration record is [IMPLEMENTATION_AND_ITERATION.md](IMPLEMENTATION_AND_ITERATION.md).
+
+</details>

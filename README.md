@@ -1,3 +1,90 @@
+<p align="center">
+  <img src=".github/assets/pageflow-cover.svg" alt="PageFlow · 将纸张收进生活" width="100%">
+</p>
+
+<h1 align="center">卷页扫描 · PageFlow</h1>
+
+<p align="center">把纸张留下，把内容带走。<br>面向文件与书页的扫描、画面增强与文字识别。</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
+  <img alt="iOS 17+" src="https://img.shields.io/badge/iOS-17%2B-172B4D?style=flat-square">
+  <img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B-172B4D?style=flat-square">
+  <img alt="Android ARM64" src="https://img.shields.io/badge/APK-ARM64-B74738?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#download">下载安装</a> · <a href="#workflows">两种工作方式</a> · <a href="#updates">最近更新</a> · <a href="#documentation">文档导航</a> · <a href="#archive">完整记录</a>
+</p>
+
+---
+
+<a id="download"></a>
+
+## 从这里开始
+
+| 平台 | 获取方式 | 设备要求 |
+| :--- | :--- | :--- |
+| **Android** | **[↓ 下载 APK · 0.2.2-android.3](https://github.com/HarvinX02/pageflow/raw/refs/heads/main/PageFlow-Android-0.2.2.apk)** | Android 8.0+ · ARM64 · 约 95 MB |
+| **iOS** | 当前仓库提供 [iOS 源码](PageFlow/)；安装与测试资格沿用已有分发渠道 | iOS 17+ |
+
+安卓安装包也保留在仓库根目录。下载后在手机上打开，按系统提示允许安装；沿用旧安卓版包名和签名，可覆盖升级。卸载前请先导出备份。
+
+<a id="workflows"></a>
+
+## 一次打开，两种工作方式
+
+| 01 · 文件扫描 | 02 · 文字识别 |
+| :--- | :--- |
+| **保留纸张原貌，让画面更清晰。** | **把书页内容变成可整理的文字。** |
+| 纸张检测时向外围留出余量，采集后自动增强。 | 连续翻页采集，本地 OCR 与图文对照校对。 |
+| 原图与增强图独立查看；手动四角裁剪后重新增强。 | 保留已有校对、搜索、标签及可选云端增强流程。 |
+| 点击图片全屏查看，支持缩放和拖动。 | 本地识别无需上传；云端识别须明确授权。 |
+| 导出扫描图片版 **Word / PDF**，先预览再确认。 | 按对应功能导出文字、图片及增强文档。 |
+
+**文件扫描：** 选择模式 → 扫描纸张 → 检查原图／裁剪 → 查看增强 → 预览并导出。
+
+**文字识别：** 选择模式 → 连续采集 → 本地识别 → 对照校对 → 整理导出。
+
+> Word 为每页嵌入扫描图片，保留原样排版，不是可编辑文字。安卓 Word 预览通过同内容、同页序的 PDF 展示，外部 Word 阅读器的页边留白可能略有差异。
+
+<a id="updates"></a>
+
+## 最近，PageFlow 有了这些变化
+
+| 日期 | 更新 |
+| :--- | :--- |
+| **2026.12.10** | iOS 与安卓统一到 `pageflow`；新增安卓安装包，同步两种扫描模式。 |
+| **2026.12.09** | 新增功能选择启动页、独立文件扫描、全屏缩放和导出前确认。 |
+| **2026.12.08** | 优化增强参数，改善背景杂色、文字边缘与红色印章表现。 |
+
+增强参数：背景增强 **0.82** · 对比度 **1.14** · 亮度 **0.018** · 饱和度 **1.08** · 锐化 **0.45**。iOS 使用 Core Image，安卓使用 OpenCV，实际效果存在差异；当前不会强制把背景替换成纯白。下方完整记录保留了参数用途与处理边界。
+
+<a id="documentation"></a>
+
+## 找到你需要的内容
+
+| 入口 | 内容 |
+| :--- | :--- |
+| [iOS 源码](PageFlow/) · [安卓源码](Android/) | 两个平台的应用实现 |
+| [版本记录](CHANGELOG.md) | 版本迭代索引 |
+| [隐私说明](docs/PRIVACY.md) | 本地数据、云端授权与密钥保存 |
+| [本地 OCR](docs/PPOCRV5_LOCAL_INTEGRATION.md) | PP-OCRv5 模型来源、接入与验证 |
+| [MiniCPM](docs/MINICPM_OCR_INTEGRATION.md) · [SoMark OXR](docs/OXR_INTEGRATION_AND_COMPARISON.md) | 可选云端识别的能力与边界 |
+| [早期实现记录](IMPLEMENTATION_AND_ITERATION.md) | 早期设计与迭代背景 |
+
+<a id="archive"></a>
+
+## 完整记录，按需展开
+
+原有内容全部保留在下面。带日期的记录描述对应时期的实现与验证结果，其中的旧版本号不代表当前版本；平台差异以首页及最近更新为准。
+
+<details>
+<summary><strong>原项目简介</strong></summary>
+
 # 卷页扫描 / PageFlow
 
 <p>
@@ -11,6 +98,10 @@
 
 当前支持 iOS 17 及以上系统、单页与双页扫描、竖屏与横屏、连续翻页、原图保留与四角裁剪、旋转及颜色调整、图文对照和逐行校对、搜索与标签、图片/PDF导入与任务备份、OCR 段落整理、页眉页脚过滤、文字水印过滤、可恢复的页面与任务删除、纯文字/扫描图 PDF 预览、逐页图片、拼接长图和 TXT 导出。扫描、默认 PP-OCRv5 微调识别和判重在设备本地执行；可选 MiniCPM 或 SoMark OXR 云端增强均须明确允许上传，MiniCPM 需自行配置 API Key，OXR 免费体验无需密钥。增强文档可预览表格、公式及内嵌插图，并查看/分享 PDF 或导出静态 HTML、Markdown 和 JSON。
 
+</details>
+
+<details>
+<summary><strong>近期功能与完整迭代历史</strong></summary>
 
 ## 2026-12-10：新增安卓安装包，统一为 pageflow 项目
 
@@ -134,6 +225,11 @@ Apple 上传接口确认 `0.1.0` 已获批并关闭新构建通道（`90186` / `
 
 操作：顶部 `… → 扫描方向` 可选择自动或固定横屏；竖屏顶部右侧向下箭头收起底部工具栏，收起后从右下角向上箭头恢复，开始/暂停位于屏幕下方正中。顺时针横屏时工具栏在上、开始/暂停在下、状态在右；逆时针时工具栏在下、开始/暂停在上、状态在左，图标按对应方向旋转。“页面 → 对照/逐行校对”检查候选和补回的行；“完成 → 预览原排版文字PDF”检查字体与栏位置后再导出。旧任务的“重新整理本任务文字”保护手工校对；确认单页重新识别会覆盖该页编辑。
 
+</details>
+
+<details>
+<summary><strong>使用流程</strong></summary>
+
 ## 使用流程
 
 1. 打开 App，允许摄像头权限，选择“单页”或“双页”。
@@ -145,6 +241,11 @@ Apple 上传接口确认 `0.1.0` 已获批并关闭新构建通道（`90186` / `
 7. 点击“完成”，选择纯文字 PDF（A4/A5）、扫描图片 PDF、裁剪拼接长图或逐页图片。先预览，再决定是否分享；TXT 可直接导出。图片类输出只等待照片保存，不依赖 OCR 成功。
 8. 在“扫描任务”或页面菜单打开“回收站”，检查移入原因、图片和文字，支持多选恢复或确认后彻底删除。
 9. 旧任务可在页面菜单点击“重新整理本任务文字”，应用新阅读顺序和页眉页脚规则。批量处理保护手动校对过的文字；单页确认重新识别可覆盖编辑。
+
+</details>
+
+<details>
+<summary><strong>功能详解与早期记录</strong></summary>
 
 ## 2026-09-30 迭代（历史基线）
 
@@ -305,6 +406,11 @@ TXT按几何行归并片段，估计等宽字符单元来保留缩进、列间�
 
 当前平面透视和中线拆分能去环境、保留页序，无法解决书脊曲面。下一阶段先用厚书样本量化弯曲文字行，再比较基于文字基线的网格展开与深度模型；只有字形不丢失、设备耗时和内存可接受时才接入。DOCX需要恢复段落/样式，XLSX需要可靠行列单元格，不应仅把OCR文字改扩展名。云同步还需要账户、冲突解决和隐私设计。这些是评估结论，不是本次已提供的功能。
 
+</details>
+
+<details>
+<summary><strong>模块索引与验证边界</strong></summary>
+
 ## 模块结构
 
 | 文件 | 职责 |
@@ -353,3 +459,5 @@ README 是项目功能、原理和验证结果的主记录。每次功能迭代�
 5. 新的限制、参数变化或未完成计划，避免把计划写成已发布功能。
 
 历史中文迭代记录见 [IMPLEMENTATION_AND_ITERATION.md](IMPLEMENTATION_AND_ITERATION.md)。
+
+</details>

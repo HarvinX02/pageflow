@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title desc">
+<title id="title">PageFlow — Capture. Refine. Keep.</title>
+<desc id="desc">An editorial illustration of scanned pages, a scanning frame and a red document seal, on warm paper.</desc>
+<rect width="1200" height="420" rx="24" fill="#F4F1EA"/>
+<path d="M48 56H1152M48 364H1152" stroke="#DCD8CE"/>
+<text x="60" y="94" fill="#777C86" font-family="Arial,sans-serif" font-size="13" letter-spacing="4">PAPER INTO POSSIBILITY</text>
+<text x="56" y="196" fill="#172B4D" font-family="Arial,sans-serif" font-size="82" font-weight="700" letter-spacing="-4">PageFlow<tspan fill="#B74738">.</tspan></text>
+<text x="60" y="248" fill="#526073" font-family="Arial,sans-serif" font-size="25">Capture. Refine. Keep.</text>
+<text x="60" y="328" fill="#172B4D" font-family="Arial,sans-serif" font-size="13" letter-spacing="3">DOCUMENT SCANNING / TEXT RECOGNITION</text>
+<g transform="translate(822 74) rotate(8 105 132)">
+<rect x="13" y="14" width="210" height="270" rx="8" fill="#172B4D" opacity=".08"/>
+<rect width="210" height="270" rx="8" fill="#E2E5E9" stroke="#C9CDD3"/>
+</g>
+<g transform="translate(774 66) rotate(-7 105 135)">
+<rect x="10" y="12" width="210" height="270" rx="8" fill="#172B4D" opacity=".08"/>
+<rect width="210" height="270" rx="8" fill="#FFFFFF" stroke="#D8D6D0"/>
+<rect x="28" y="34" width="96" height="9" rx="3" fill="#172B4D"/>
+<path d="M28 71H181M28 89H181M28 107H153M28 140H181M28 158H181M28 176H133M28 211H105" stroke="#BEC5CF" stroke-width="5"/>
+<circle cx="155" cy="220" r="26" fill="none" stroke="#B74738" stroke-width="3"/>
+<circle cx="155" cy="220" r="20" fill="none" stroke="#B74738"/>
+<path d="M144 219L152 227L167 212" stroke="#B74738" fill="none" stroke-width="3"/>
+</g>
+<path d="M750 110V77H783M1015 77H1048V110M750 305V338H783M1015 338H1048V305" fill="none" stroke="#172B4D" stroke-width="3" stroke-linecap="round"/>
+<circle cx="1101" cy="319" r="5" fill="#B74738"/>
+<text x="60" y="392" fill="#777C86" font-family="Arial,sans-serif" font-size="11" letter-spacing="2">iOS + ANDROID</text>
+<text x="1010" y="392" fill="#777C86" font-family="Arial,sans-serif" font-size="11" letter-spacing="2">SCAN / SAVE</text>
+</svg>
