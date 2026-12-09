@@ -21,7 +21,7 @@ jobs:
     # Use the Intel image by default while GitHub's macOS arm64 capacity is constrained.
     # Build 47 hit a Vision XPC assertion on Intel after the other tests passed.
     # Intel remains an explicit diagnostic option, not the default release host.
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
