@@ -29,7 +29,7 @@
 | 平台 | 获取方式 | 设备要求 |
 | :--- | :--- | :--- |
 | **Android** | **[↓ 下载 APK · 0.2.2-android.3](https://github.com/HarvinX02/pageflow/raw/refs/heads/main/PageFlow-Android-0.2.2.apk)** | Android 8.0+ · ARM64 · 约 95 MB |
-| **iOS** | 当前仓库提供 [iOS 源码](PageFlow/)；安装与测试资格沿用已有分发渠道 | iOS 17+ |
+| **iOS** | **[↓ App Store 下载 · 卷页扫描](https://apps.apple.com/cn/app/id6817273407)** | iOS 17+ |
 
 安卓安装包也保留在仓库根目录。下载后在手机上打开，按系统提示允许安装；沿用旧安卓版包名和签名，可覆盖升级。卸载前请先导出备份。
 

@@ -29,7 +29,7 @@
 | Platform | Get PageFlow | Requirements |
 | :--- | :--- | :--- |
 | **Android** | **[↓ Download APK · 0.2.2-android.3](https://github.com/HarvinX02/pageflow/raw/refs/heads/main/PageFlow-Android-0.2.2.apk)** | Android 8.0+ · ARM64 · about 95 MB |
-| **iOS** | [iOS source](PageFlow/) is available here; installation and test access follow the existing distribution channels | iOS 17+ |
+| **iOS** | **[↓ Download on the App Store · 卷页扫描](https://apps.apple.com/cn/app/id6817273407)** | iOS 17+ |
 
 The Android APK is also in the repository root. Open it on your phone and follow the installation permission prompt. The existing package ID and signing identity are retained for upgrades. Export a backup before uninstalling.
 
