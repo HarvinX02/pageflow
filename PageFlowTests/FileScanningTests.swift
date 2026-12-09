@@ -156,7 +156,7 @@ final class FileScanningTests: XCTestCase {
         let body = String(decoding: try XCTUnwrap(entries["word/document.xml"]), as: UTF8.self)
         XCTAssertTrue(body.contains("r:embed=\"rId1\""))
         XCTAssertTrue(body.contains("r:embed=\"rId2\""))
-        XCTAssertEqual(body.components(separatedBy: "w:type=\"page\"").count - 1, 1)
+        XCTAssertEqual(body.components(separatedBy: "<w:pageBreakBefore/>").count - 1, 1)
         let attachment = XCTAttachment(data: try Data(contentsOf: url),
                                       uniformTypeIdentifier: "org.openxmlformats.wordprocessingml.document")
         attachment.name = "PageFlow-Two-Page-Scan.docx"
@@ -166,21 +166,16 @@ final class FileScanningTests: XCTestCase {
 
     @MainActor
     func testHomeScreenReviewSnapshot() async throws {
-        let base = try directory()
-        defer { try? FileManager.default.removeItem(at: base) }
-        let library = ScanLibrary(baseURL: base)
-        let controller = UIHostingController(rootView: StartView().environmentObject(library))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        controller.view.frame = window.bounds
-        controller.view.setNeedsLayout()
-        controller.view.layoutIfNeeded()
+        // Capture the app's actual scene. A detached UIWindow can produce an all-black image.
+        let window = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first(where: { $0.isKeyWindow }))
+        window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(250))
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
+        XCTAssertGreaterThan(try XCTUnwrap(PageQualityReading.measure(image)).detailScore, 1,
+                             "The startup screen must render visible content")
         let attachment = XCTAttachment(image: image)
         attachment.name = "PageFlow-Start-Screen.png"
         attachment.lifetime = .keepAlways
