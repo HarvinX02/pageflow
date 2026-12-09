@@ -108,6 +108,7 @@ struct ContentView: View {
 
     var body: some View {
         presentedScanner
+            .navigationBarBackButtonHidden(navigationLocked || library.pendingCaptureCount > 0)
             .confirmationDialog("完成扫描", isPresented: $showingFinishOptions, titleVisibility: .visible) {
                 Button("预览原排版文字 PDF · A4") { finishScanAndPreview(.a4) }
                 Button("预览原排版文字 PDF · A5") { finishScanAndPreview(.a5) }

@@ -129,6 +129,9 @@ final class FileScanningTests: XCTestCase {
         XCTAssertEqual(restarted.activeDocument?.workflow, .documentScan)
         XCTAssertEqual(restarted.activePages.first?.cropCorners, cropped)
         XCTAssertEqual(restarted.pendingOCRCount, 0)
+        try restarted.requestReplacement(pageID: edited.id)
+        restarted.openWorkflow(.textRecognition)
+        XCTAssertNil(restarted.replacementTargetPageID, "Switching workflows must never replace a page from the other workflow")
     }
 
     func testWordPackageHasTwoImagesRelationshipsAndValidXML() throws {

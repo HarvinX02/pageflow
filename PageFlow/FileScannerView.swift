@@ -46,6 +46,7 @@ struct FileScannerView: View {
         }
         .navigationTitle("文件扫描")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(busy)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -201,7 +202,6 @@ struct FilePagesView: View {
 
 private struct FilePreviewAssets: @unchecked Sendable {
     let image: UIImage?
-    let source: UIImage?
 }
 
 private struct FilePageCard: View {
@@ -210,8 +210,8 @@ private struct FilePageCard: View {
     let number: Int
     let enhanced: Bool
     @State private var image: UIImage?
-    @State private var source: UIImage?
     @State private var showingCrop = false
+    @State private var loaded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -219,35 +219,30 @@ private struct FilePageCard: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFit()
                     .accessibilityLabel("第 \(number) 页\(enhanced ? "增强图" : "原图")")
+            } else if loaded {
+                ContentUnavailableView("无法读取图像", systemImage: "photo.badge.exclamationmark")
             } else { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
             if !enhanced {
                 Button("手动裁剪", systemImage: "crop") { showingCrop = true }
-                    .buttonStyle(.bordered).disabled(source == nil || library.pendingCaptureCount > 0)
+                    .buttonStyle(.bordered)
+                    .disabled(library.previewURLs(for: page).source == nil || library.pendingCaptureCount > 0)
                 Text("裁剪保存后，画面增强与导出文件会同步更新。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding().background(.background, in: RoundedRectangle(cornerRadius: 16))
         .task(id: "\(page.id)-\(enhanced)") { await loadPreview() }
-        .sheet(isPresented: $showingCrop) {
-            if let source {
-                CropEditorView(image: source, initialCorners: page.cropCorners) { corners, completion in
-                    library.enqueueCrop(pageID: page.id, corners: corners) { result in
-                        completion(result.map { _ in () })
-                    }
-                }
-            }
-        }
+        .sheet(isPresented: $showingCrop) { FileCropSheet(page: page) }
     }
 
     @MainActor private func loadPreview() async {
         image = nil
+        loaded = false
         let urls = library.previewURLs(for: page)
         let isEnhanced = enhanced
         let corners = page.cropCorners ?? PagePoint.fullPage
         let turns = page.rotationQuarterTurns ?? 0
         let loaded = await Task.detached(priority: .userInitiated) {
-            let source = urls.source.flatMap { ImageEditProcessing.sourcePreview(at: $0, maximumSide: 2400) }
             let preview: UIImage?
             if !isEnhanced, let sourceURL = urls.source {
                 preview = try? ImageEditProcessing.render(sourceURL: sourceURL, corners: corners,
@@ -255,10 +250,47 @@ private struct FilePageCard: View {
             } else {
                 preview = ImageEditProcessing.sourcePreview(at: urls.image, maximumSide: 2400)
             }
-            return FilePreviewAssets(image: preview, source: source)
+            return FilePreviewAssets(image: preview)
         }.value
         guard !Task.isCancelled else { return }
         image = loaded.image
-        source = loaded.source
+        self.loaded = true
+    }
+}
+
+private struct FileCropSheet: View {
+    @EnvironmentObject private var library: ScanLibrary
+    @Environment(\.dismiss) private var dismiss
+    let page: ScanPage
+    @State private var source: UIImage?
+    @State private var loaded = false
+
+    var body: some View {
+        Group {
+            if let source {
+                CropEditorView(image: source, initialCorners: page.cropCorners) { corners, completion in
+                    library.enqueueCrop(pageID: page.id, corners: corners) { completion($0.map { _ in () }) }
+                }
+            } else {
+                NavigationStack {
+                    Group {
+                        if loaded { ContentUnavailableView("无法读取裁剪原图", systemImage: "photo.badge.exclamationmark") }
+                        else { ProgressView("正在读取原图…") }
+                    }
+                    .navigationTitle("手动裁剪")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+                }
+            }
+        }
+        .interactiveDismissDisabled(library.pendingCaptureCount > 0)
+        .task {
+            let url = library.previewURLs(for: page).source
+            let result = await Task.detached(priority: .userInitiated) {
+                FilePreviewAssets(image: url.flatMap { ImageEditProcessing.sourcePreview(at: $0, maximumSide: 2400) })
+            }.value
+            guard !Task.isCancelled else { return }
+            source = result.image
+            loaded = true
+        }
     }
 }

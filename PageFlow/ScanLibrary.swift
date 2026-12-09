@@ -428,6 +428,7 @@ final class ScanLibrary: ObservableObject {
 
     func openWorkflow(_ workflow: ScanWorkflow) {
         if activeDocument?.workflow == workflow { return }
+        replacementTargetPageID = nil
         if let document = documents.first(where: { $0.workflow == workflow }) {
             selectDocument(document.id)
         } else {
