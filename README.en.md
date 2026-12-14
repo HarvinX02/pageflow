@@ -28,10 +28,19 @@
 
 | Platform | Get PageFlow | Requirements |
 | :--- | :--- | :--- |
-| **Android** | **[↓ Download APK · 0.2.2-android.3](https://github.com/HarvinX02/pageflow/raw/refs/heads/main/PageFlow-Android-0.2.2.apk)** | Android 8.0+ · ARM64 · about 95 MB |
+| **Android** | **[↓ Download APK · 2.0.0 beta](https://github.com/HarvinX02/pageflow/raw/refs/heads/main/PageFlow-Android-2.0.0.apk)** | Android 8.0+ · ARM64 · about 95 MiB |
 | **iOS** | **[↓ Download on the App Store · 卷页扫描](https://apps.apple.com/cn/app/id6817273407)** | iOS 17+ |
 
 The Android APK is also in the repository root. Open it on your phone and follow the installation permission prompt. The existing package ID and signing identity are retained for upgrades. Export a backup before uninstalling.
+
+<details>
+<summary>Android 2.0.0 checksum and previous version</summary>
+
+SHA-256: `c6d21e2404d043eb32c1c5f66f770f18b388a1b0310755ae1706a20c43149cc2`
+
+[Previous APK · 0.2.2-android.3](./PageFlow-Android-0.2.2.apk) · Android does not support an in-place downgrade.
+
+</details>
 
 <a id="workflows"></a>
 
@@ -50,6 +59,10 @@ The Android APK is also in the repository root. Open it on your phone and follow
 **Text recognition:** Choose → Capture continuously → Recognize locally → Review → Organize and export.
 
 > Word embeds one scan image per page; it does not contain editable OCR text. Android previews Word image content using a PDF with the same images and page order. Margins may differ in an external Word reader.
+
+**In the 2.0 beta**, choose a workflow to start a new document or tap a recent document to resume it. Import photos, images, or PDFs for enhancement or local OCR. Filter by workflow or favorites, and search titles, tags, and recognized text. Document scans do not run OCR automatically.
+
+**Need just a few pages?** Reorder pages in the document preview, then export the current page, a range, or the entire document. The export name and selection only affect the copy. Settings also brings together appearance, capture feedback, cloud recognition permissions, and page recovery.
 
 <a id="updates"></a>
 
