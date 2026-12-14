@@ -26,7 +26,11 @@ struct PageThumbnail: View {
 }
 
 struct DocumentLibraryView: View {
-    var workflow: ScanWorkflow = .textRecognition
+    var workflow: ScanWorkflow? = .textRecognition
+    var focusSearch = false
+    var onOpen: ((ScanDocument) -> Void)? = nil
+    @State private var filter = 0
+    @State private var searchPresented = false
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var renaming = false
@@ -43,8 +47,11 @@ struct DocumentLibraryView: View {
 
     private var filteredDocuments: [ScanDocument] {
         library.documents.filter {
-            $0.workflow == workflow && (searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || searchResultIDs.contains($0.id))
-        }
+            (workflow == nil || $0.workflow == workflow) &&
+            (filter == 0 || (filter == 1 && $0.workflow == .documentScan) ||
+             (filter == 2 && $0.workflow == .textRecognition) || (filter == 3 && $0.isFavorite)) &&
+            (searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || searchResultIDs.contains($0.id))
+        }.sorted { $0.recentDate > $1.recentDate }
     }
 
     var body: some View {
@@ -67,9 +74,10 @@ struct DocumentLibraryView: View {
 
     private var confirmedLibrary: some View {
         libraryList
-            .navigationTitle("扫描任务")
+            .navigationTitle(workflow == nil ? "我的文档" : "扫描任务")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "搜索标题、标签或识别文字")
+            .searchable(text: $searchText, isPresented: $searchPresented, prompt: "搜索标题、标签或识别文字")
+            .task { if focusSearch { searchPresented = true } }
             .onChange(of: library.documents) { _, _ in searchRevision &+= 1 }
             .task(id: DocumentSearchKey(query: searchText, revision: searchRevision)) {
                 await updateSearchResults()
@@ -92,6 +100,17 @@ struct DocumentLibraryView: View {
 
     private var libraryList: some View {
         List {
+            if workflow == nil {
+                Picker("筛选", selection: $filter) {
+                    Text("全部").tag(0)
+                    Text("文件扫描").tag(1)
+                    Text("文字识别").tag(2)
+                    Text("收藏").tag(3)
+                }.pickerStyle(.segmented).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
+            if filteredDocuments.isEmpty && !searching && searchText.isEmpty {
+                Text(filter == 3 ? "还没有收藏的文档" : "还没有此类文档").foregroundStyle(.secondary)
+            }
             ForEach(filteredDocuments) { document in
                 documentButton(document)
             }
@@ -107,11 +126,16 @@ struct DocumentLibraryView: View {
     private func documentButton(_ document: ScanDocument) -> some View {
         Button {
             library.selectDocument(document.id)
+            guard library.activeDocumentID == document.id else { return }
+            onOpen?(document)
             dismiss()
         } label: {
-            DocumentLibraryRow(document: document, selected: document.id == library.activeDocumentID)
+            DocumentLibraryRow(document: document, selected: workflow != nil && document.id == library.activeDocumentID)
         }
         .contextMenu {
+            Button(document.isFavorite ? "取消收藏" : "收藏", systemImage: document.isFavorite ? "star.slash" : "star") {
+                library.toggleFavorite(document.id)
+            }
             Button("重命名", systemImage: "pencil") {
                 library.selectDocument(document.id)
                 titleDraft = document.title
@@ -131,6 +155,11 @@ struct DocumentLibraryView: View {
             Button { documentEditingTags = document } label: { Label("标签", systemImage: "tag") }
                 .tint(.blue)
         }
+        .swipeActions(edge: .leading) {
+            Button { library.toggleFavorite(document.id) } label: {
+                Label(document.isFavorite ? "取消收藏" : "收藏", systemImage: "star")
+            }.tint(.orange)
+        }
     }
 
     @ToolbarContentBuilder private var libraryToolbar: some ToolbarContent {
@@ -146,6 +175,7 @@ struct DocumentLibraryView: View {
                 }
             } label: { Image(systemName: "ellipsis.circle") }
             .accessibilityLabel("任务管理")
+            if let workflow {
             Button { documentPendingDeletion = library.activeDocument } label: { Image(systemName: "trash") }
                 .accessibilityLabel("删除当前扫描任务")
                 .disabled(library.activeDocument == nil || library.pendingCaptureCount > 0 || library.isImporting)
@@ -154,6 +184,7 @@ struct DocumentLibraryView: View {
                 dismiss()
             } label: { Image(systemName: "plus") }
             .accessibilityLabel("新建扫描任务")
+            }
         }
     }
 
@@ -190,19 +221,23 @@ private struct DocumentSearchKey: Equatable {
     let revision: Int
 }
 
-private struct DocumentLibraryRow: View {
+struct DocumentLibraryRow: View {
     let document: ScanDocument
     let selected: Bool
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "doc.on.doc")
-                .font(.system(size: 20))
-                .foregroundStyle(Color(red: 0.16, green: 0.48, blue: 0.32))
-                .frame(width: 34)
+            if let first = document.pages.first {
+                PageThumbnail(page: first, size: CGSize(width: 42, height: 56))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.2)))
+            } else { Image(systemName: "doc").foregroundStyle(.secondary).frame(width: 42, height: 56) }
             VStack(alignment: .leading, spacing: 5) {
-                Text(document.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary)
-                Text("\(document.pages.count) 页 · \(document.createdAt.formatted(date: .abbreviated, time: .omitted))")
+                HStack(spacing: 5) {
+                    Text(document.title).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                    if document.isFavorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange).accessibilityLabel("已收藏") }
+                }
+                Text("\(document.workflow.title) · \(document.pages.count) 页 · \(document.recentDate.formatted(date: .abbreviated, time: .omitted))")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                 if !document.tags.isEmpty {
                     Text(document.tags.map { "#" + $0 }.joined(separator: "  "))
@@ -471,7 +506,7 @@ private struct PageDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let pageID: UUID
     @State private var editedPageID: UUID?
-    @State private var selectedTab = 0
+    @State private var selectedTab = 1
     @State private var image: UIImage?
     @State private var sourceImage: UIImage?
     @State private var initialCropCorners: [PagePoint]?
@@ -556,7 +591,7 @@ private struct PageDetailView: View {
                 Text("图像").tag(0)
                 Text("文字").tag(1)
                 Text("对照").tag(2)
-                Text("增强").tag(3)
+                Text("云端识别").tag(3)
             }
             .pickerStyle(.segmented)
             .padding(14)

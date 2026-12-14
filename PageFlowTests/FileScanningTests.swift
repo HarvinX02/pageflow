@@ -50,8 +50,11 @@ final class FileScanningTests: XCTestCase {
         let legacy: [String: Any] = ["id": UUID().uuidString, "title": "已有任务", "createdAt": 0, "pages": []]
         let document = try JSONDecoder().decode(ScanDocument.self, from: JSONSerialization.data(withJSONObject: legacy))
         XCTAssertEqual(document.workflow, .textRecognition)
+        XCTAssertFalse(document.isFavorite)
         var file = document
         file.workflow = .documentScan
+        file.isFavorite = true
+        XCTAssertTrue(try JSONDecoder().decode(ScanDocument.self, from: JSONEncoder().encode(file)).isFavorite)
         XCTAssertEqual(try JSONDecoder().decode(ScanDocument.self, from: JSONEncoder().encode(file)).workflow, .documentScan)
     }
 
@@ -152,6 +155,35 @@ final class FileScanningTests: XCTestCase {
         try restarted.requestReplacement(pageID: edited.id)
         restarted.openWorkflow(.textRecognition)
         XCTAssertNil(restarted.replacementTargetPageID, "Switching workflows must never replace a page from the other workflow")
+    }
+
+    @MainActor
+    func testHomeStartsFreshAndFileImportCanExportOnePageWithoutEditingTheDocument() async throws {
+        let base = try directory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = ScanLibrary(baseURL: base)
+        let url = base.appendingPathComponent("example.jpg")
+        try XCTUnwrap(sample().jpegData(compressionQuality: 0.95)).write(to: url)
+        let imported: ImportSummary = try await withCheckedThrowingContinuation { continuation in
+            library.enqueueImport(urls: [url, url], workflow: .documentScan) { continuation.resume(with: $0) }
+        }
+        XCTAssertEqual(imported.importedPages, 2)
+        let document = try XCTUnwrap(library.activeDocument)
+        XCTAssertTrue(document.pages.allSatisfy { $0.imageFilter == .enhanced && $0.recognizedText == nil })
+        XCTAssertEqual(library.pendingOCRCount, 0)
+        let selected = try library.exportSnapshot(range: 2...2, name: "单页")
+        XCTAssertEqual(selected.title, "单页")
+        XCTAssertEqual(selected.pages.map(\.id), [try XCTUnwrap(document.pages.last).id])
+        XCTAssertThrowsError(try library.exportSnapshot(range: 0...1, name: nil))
+        XCTAssertThrowsError(try library.exportSnapshot(range: 1...3, name: nil))
+        XCTAssertEqual(library.activeDocument, document)
+        library.toggleFavorite(document.id)
+        XCTAssertTrue(library.startNewScan(.documentScan))
+        let draft = library.activeDocumentID
+        XCTAssertNotEqual(draft, document.id)
+        XCTAssertTrue(library.startNewScan(.documentScan))
+        XCTAssertEqual(library.activeDocumentID, draft)
+        XCTAssertEqual(library.documents.first { $0.id == document.id }?.isFavorite, true)
     }
 
     func testWordPackageHasTwoImagesRelationshipsAndValidXML() throws {

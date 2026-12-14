@@ -9,6 +9,19 @@ struct FileScannerView: View {
     @State private var showingPages = false
     @State private var showingTasks = false
     @State private var errorMessage: String?
+    @AppStorage("pageflow.feedback") private var feedback = true
+    @AppStorage("pageflow.manual") private var manual = false
+    @State private var position = 0
+    @State private var firstStart = true
+    @State private var fromHome: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    init(reviewFirst: Bool = false) {
+        _showingPages = State(initialValue: reviewFirst)
+        _fromHome = State(initialValue: reviewFirst)
+    }
+
+    private var replacing: Bool { library.replacementTargetPageID != nil }
 
     private var busy: Bool { scanner.isCapturing || library.pendingCaptureCount > 0 }
 
@@ -22,26 +35,34 @@ struct FileScannerView: View {
                     .font(.subheadline.weight(.medium)).padding(12)
                     .background(.black.opacity(0.5), in: Capsule())
                 Spacer()
-                Text("让整张纸进入画面，绿框会在纸张四周保留余量")
+                Text(replacing ? "重扫第 \(position + 1) 页 · 保存前保留原页" : "让整张纸进入画面，绿框会在纸张四周保留余量")
                     .font(.caption).padding(10).background(.black.opacity(0.5), in: Capsule())
-                HStack(spacing: 32) {
-                    Button("补扫", systemImage: "camera") { scanner.captureManually() }
-                        .disabled(busy || !scanner.isRunning)
+                HStack {
+                    Button { scanner.autoEnabled.toggle() } label: {
+                        VStack(spacing: 8) {
+                            Image(systemName: scanner.autoEnabled ? "pause.circle" : "viewfinder")
+                            Text(scanner.autoEnabled ? "暂停自动" : "开启自动").font(.caption)
+                        }.frame(maxWidth: .infinity, minHeight: 54)
+                    }.disabled(busy || replacing || scanner.permissionDenied)
+                    Button { scanner.captureManually() } label: {
+                        VStack(spacing: 8) {
+                            Circle().fill(.white).frame(width: 64, height: 64).padding(4)
+                                .overlay(Circle().stroke(.white, lineWidth: 2))
+                            Text(replacing ? "重扫此页" : (scanner.autoEnabled ? "手动补扫" : "手动拍摄")).font(.caption)
+                        }
+                    }.disabled(busy || !scanner.isRunning)
                     Button {
-                        scanner.autoEnabled.toggle()
+                        if replacing { library.cancelReplacement() }
+                        else { position = max(0, library.activePages.count - 1) }
+                        showingPages = true
                     } label: {
                         VStack(spacing: 8) {
-                            Image(systemName: scanner.autoEnabled ? "pause.fill" : "play.fill")
-                                .font(.system(size: 30)).frame(width: 80, height: 80)
-                                .background(.green, in: Circle())
-                            Text(scanner.autoEnabled ? "暂停" : "开始")
-                        }
-                    }
-                    .disabled(busy || scanner.permissionDenied)
-                    Button("已扫描", systemImage: "square.stack") { showingPages = true }
-                        .disabled(busy || library.activePages.isEmpty)
+                            Image(systemName: replacing ? "xmark.circle" : "square.stack")
+                            Text(replacing ? "取消重扫" : "已扫描 \(library.activePages.count) 页").font(.caption)
+                        }.frame(maxWidth: .infinity, minHeight: 54)
+                    }.disabled(busy || library.activePages.isEmpty)
                 }
-                .padding(.bottom, 24)
+                .padding(.vertical, 16).background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
             }
             .padding(.horizontal, 16).foregroundStyle(.white)
         }
@@ -58,7 +79,7 @@ struct FileScannerView: View {
                         Label("\(library.activePages.count)", systemImage: "square.stack")
                     }
                     .accessibilityLabel("查看已扫描的 \(library.activePages.count) 页").disabled(busy)
-                }
+                }.disabled(replacing)
             }
         }
         .onAppear {
@@ -67,21 +88,26 @@ struct FileScannerView: View {
             scanner.scansSpread = false
             scanner.storageBusy = busy
             scanner.onCapture = { payload in
+                let replacement = replacing
                 library.enqueueCapture(payload) { result in
                     switch result {
-                    case .success: UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    case .success:
+                        if feedback { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+                        if replacement { showingPages = true }
                     case .failure(let error): errorMessage = error.localizedDescription
                     }
                 }
             }
             updateCamera()
         }
-        .onDisappear { scanner.autoEnabled = false; scanner.stop() }
+        .onDisappear { scanner.autoEnabled = false; scanner.stop(); library.cancelReplacement() }
         .onChange(of: scenePhase) { _, _ in updateCamera() }
-        .onChange(of: showingPages) { _, _ in updateCamera() }
+        .onChange(of: showingPages) { _, visible in
+            if !visible && fromHome && !replacing { dismiss() } else { updateCamera() }
+        }
         .onChange(of: showingTasks) { _, _ in updateCamera() }
         .onChange(of: library.pendingCaptureCount) { _, count in scanner.storageBusy = count > 0 }
-        .sheet(isPresented: $showingPages) { FilePagesView() }
+        .sheet(isPresented: $showingPages) { FilePagesView(position: $position, addPage: { fromHome = false; showingPages = false }) }
         .sheet(isPresented: $showingTasks) { FileTasksView() }
         .alert("操作未完成", isPresented: Binding(get: { errorMessage != nil },
                                                set: { if !$0 { errorMessage = nil } })) {
@@ -90,7 +116,10 @@ struct FileScannerView: View {
     }
 
     private func updateCamera() {
-        if scenePhase == .active && !showingPages && !showingTasks { scanner.start() }
+        if scenePhase == .active && !showingPages && !showingTasks {
+            scanner.start()
+            if firstStart { scanner.autoEnabled = !manual && !replacing; firstStart = false }
+        }
         else { scanner.autoEnabled = false; scanner.stop() }
     }
 }
@@ -137,7 +166,18 @@ private struct FileShare: Identifiable {
 struct FilePagesView: View {
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.dismiss) private var dismiss
-    @State private var enhanced = false
+    @Binding var position: Int
+    let addPage: () -> Void
+    @State private var enhanced = true
+    @State private var cropPage: ScanPage?
+    @State private var deleting = false
+    @State private var arranging = false
+    @State private var options = false
+    @State private var word = false
+    @State private var paper = PDFPaper.a4
+    @State private var name = ""
+    @State private var first = 1
+    @State private var last = 1
     @State private var exporting = false
     @State private var previewFile: FileShare?
     @State private var errorMessage: String?
@@ -145,46 +185,154 @@ struct FilePagesView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("查看内容", selection: $enhanced) {
+                if !arranging { Picker("查看内容", selection: $enhanced) {
                     Text("原图预览").tag(false)
                     Text("画面增强").tag(true)
                 }
-                .pickerStyle(.segmented).padding()
+                .pickerStyle(.segmented).padding(12) }
                 if library.activePages.isEmpty {
                     ContentUnavailableView("还没有扫描文件", systemImage: "doc.viewfinder",
-                                           description: Text("返回扫描页，点击开始。"))
+                                           description: Text("点击下方按钮拍摄第一页。"))
+                    Button("添加页面", systemImage: "plus", action: addPage).buttonStyle(.borderedProminent).padding()
                 } else {
-                    ScrollView {
-                        LazyVStack(spacing: 24) {
-                            ForEach(Array(library.activePages.enumerated()), id: \.element.id) { index, page in
-                                FilePageCard(page: page, number: index + 1, enhanced: enhanced)
-                            }
-                        }.padding()
+                    if arranging { grid }
+                    else {
+                        FilePageCard(page: library.activePages[index], number: index + 1, enhanced: enhanced)
+                            .id(library.activePages[index].id).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        strip
                     }
+                    tools.disabled(library.pendingCaptureCount > 0)
                 }
                 if exporting { ProgressView("正在准备导出预览…").padding() }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("已扫描文件")
+            .navigationTitle(arranging ? "整理页面" : (library.activeDocument?.title ?? "已扫描文件"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() }.disabled(exporting) }
+                ToolbarItem(placement: .cancellationAction) { Button(arranging ? "完成" : "返回") {
+                    if arranging { arranging = false } else { dismiss() }
+                }.disabled(exporting) }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button("预览并导出 PDF", systemImage: "doc") { export(word: false) }
-                        Button("预览并导出 Word · 扫描图片", systemImage: "doc.richtext") { export(word: true) }
-                    } label: { Label("导出", systemImage: "square.and.arrow.up") }
+                    Button("导出") {
+                        name = library.activeDocument?.title ?? "扫描文档"
+                        first = 1; last = library.activePages.count; options = true
+                    }
                     .disabled(exporting || library.activePages.isEmpty || library.pendingCaptureCount > 0)
                 }
             }
-            .environment(\.isEnabled, !exporting)
+            .disabled(exporting)
+            .sheet(item: $cropPage) { FileCropSheet(page: $0) }
+            .navigationDestination(isPresented: $options) { exportSettings }
+            .confirmationDialog("将第 \(index + 1) 页移到回收站？", isPresented: $deleting, titleVisibility: .visible) {
+                Button("移到回收站", role: .destructive) {
+                    guard !library.activePages.isEmpty else { return }
+                    perform { try library.removePage(library.activePages[index].id); position = index }
+                }
+            }
             .interactiveDismissDisabled(exporting || library.pendingCaptureCount > 0)
             .fullScreenCover(item: $previewFile) { FileExportPreview(url: $0.url) }
-            .alert("导出未完成", isPresented: Binding(get: { errorMessage != nil },
+            .alert("操作未完成", isPresented: Binding(get: { errorMessage != nil },
                                                   set: { if !$0 { errorMessage = nil } })) {
                 Button("好", role: .cancel) { errorMessage = nil }
             } message: { Text(errorMessage ?? "") }
         }
+    }
+
+    private var index: Int { max(0, min(position, library.activePages.count - 1)) }
+
+    private func perform(_ action: () throws -> Void) {
+        do { try action() } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func thumbnail(_ number: Int, _ page: ScanPage, size: CGSize) -> some View {
+        Button { position = number } label: {
+            VStack(spacing: 4) {
+                PageThumbnail(page: page, size: size).clipShape(RoundedRectangle(cornerRadius: 4))
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(number == index ? Color.accentColor : Color.secondary.opacity(0.2), lineWidth: number == index ? 2 : 1))
+                Text("\(number + 1)").font(.caption)
+            }
+        }.accessibilityLabel("第 \(number + 1) 页").id(number)
+    }
+
+    private var strip: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(Array(library.activePages.enumerated()), id: \.element.id) { number, page in
+                        thumbnail(number, page, size: CGSize(width: 38, height: 52))
+                    }
+                    Button("加页", systemImage: "plus", action: addPage).labelStyle(.iconOnly).frame(width: 44, height: 52).buttonStyle(.bordered)
+                }.padding(.horizontal, 16)
+            }.frame(height: 84).onAppear { proxy.scrollTo(index, anchor: .center) }
+            .onChange(of: index) { _, value in proxy.scrollTo(value, anchor: .center) }
+        }
+    }
+
+    private var grid: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 134))], spacing: 18) {
+                ForEach(Array(library.activePages.enumerated()), id: \.element.id) { number, page in
+                    thumbnail(number, page, size: CGSize(width: 128, height: 176))
+                }
+                Button("添加页面", systemImage: "plus", action: addPage).frame(height: 176)
+            }.padding()
+        }
+    }
+
+    private var tools: some View {
+        HStack(spacing: 0) {
+            if arranging {
+                tool("前移", "arrow.left") { move(-1) }.disabled(index == 0)
+                tool("后移", "arrow.right") { move(1) }.disabled(index + 1 >= library.activePages.count)
+            } else {
+                tool("裁剪", "crop") { cropPage = library.activePages[index] }
+            }
+            tool("旋转", "rotate.right") {
+                let page = library.activePages[index]
+                library.enqueueImageAdjustment(pageID: page.id, quarterTurns: ((page.rotationQuarterTurns ?? 0) + 1) % 4, filter: .enhanced) {
+                    if case .failure(let error) = $0 { errorMessage = error.localizedDescription }
+                }
+            }
+            tool("重扫", "camera") { perform { try library.requestReplacement(pageID: library.activePages[index].id); dismiss() } }
+            if !arranging { tool("整理", "square.grid.2x2") { arranging = true } }
+            tool("删除", "trash") { deleting = true }
+        }.padding(.vertical, 8).background(.bar)
+    }
+
+    private func tool(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) { Image(systemName: icon); Text(title).font(.caption) }
+                .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private func move(_ delta: Int) {
+        let next = index + delta
+        guard library.activePages.indices.contains(next) else { return }
+        perform {
+            try library.movePages(fromOffsets: IndexSet(integer: index), toOffset: next + (delta > 0 ? 1 : 0))
+            position = next
+        }
+    }
+
+    private var exportSettings: some View {
+        Form {
+            Section("文件名称") { TextField("文档名称", text: $name) }
+            Section("格式") {
+                Picker("导出格式", selection: $word) { Text("PDF").tag(false); Text("Word").tag(true) }.pickerStyle(.segmented)
+                if word { Text("每页嵌入增强后的扫描图片，保留版式，文字不可编辑。").font(.footnote).foregroundStyle(.secondary) }
+                else { Picker("纸张", selection: $paper) { ForEach(PDFPaper.allCases) { Text($0.rawValue).tag($0) } } }
+            }
+            Section("范围 · 共 \(library.activePages.count) 页") {
+                Stepper("从第 \(first) 页", value: $first, in: 1...max(1, last))
+                Stepper("至第 \(last) 页", value: $last, in: first...max(first, library.activePages.count))
+                Button("只导出当前页") { first = index + 1; last = first }
+                Button("全部页面") { first = 1; last = library.activePages.count }
+            }
+            Button("预览文件", systemImage: "eye") { options = false; export(word: word) }
+                .frame(maxWidth: .infinity).buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(exporting || first > last || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }.navigationTitle("导出设置")
     }
 
     private func export(word: Bool) {
@@ -196,8 +344,8 @@ struct FilePagesView: View {
             case .failure(let error): errorMessage = error.localizedDescription
             }
         }
-        if word { library.enqueueImageWordExport(completion: completion) }
-        else { library.enqueuePDFExport(paper: .a4, content: .originalImage, completion: completion) }
+        if word { library.enqueueImageWordExport(range: first...last, name: name, completion: completion) }
+        else { library.enqueuePDFExport(paper: paper, content: .originalImage, range: first...last, name: name, completion: completion) }
     }
 }
 
@@ -211,7 +359,6 @@ private struct FilePageCard: View {
     let number: Int
     let enhanced: Bool
     @State private var image: UIImage?
-    @State private var showingCrop = false
     @State private var showingPreview = false
     @State private var loaded = false
 
@@ -229,17 +376,9 @@ private struct FilePageCard: View {
             } else if loaded {
                 ContentUnavailableView("无法读取图像", systemImage: "photo.badge.exclamationmark")
             } else { ProgressView().frame(maxWidth: .infinity, minHeight: 200) }
-            if !enhanced {
-                Button("手动裁剪", systemImage: "crop") { showingCrop = true }
-                    .buttonStyle(.bordered)
-                    .disabled(library.previewURLs(for: page).source == nil || library.pendingCaptureCount > 0)
-                Text("裁剪保存后，画面增强与导出文件会同步更新。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
         }
         .padding().background(.background, in: RoundedRectangle(cornerRadius: 16))
         .task(id: "\(page.id)-\(enhanced)") { await loadPreview() }
-        .sheet(isPresented: $showingCrop) { FileCropSheet(page: page) }
         .fullScreenCover(isPresented: $showingPreview) {
             FileImagePreview(page: page, number: number, enhanced: enhanced, initialImage: image)
         }

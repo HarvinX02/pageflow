@@ -53,6 +53,11 @@ private struct LibraryExportFile: Identifiable {
 }
 
 struct LibraryTransferView: View {
+    enum Source { case photos, files }
+    var source: Source? = nil
+    var onImported: ((ScanDocument) -> Void)? = nil
+    @State private var workflow: ScanWorkflow = .documentScan
+    @State private var selectingPhotos = false
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var selectingFiles = false
@@ -70,7 +75,7 @@ struct LibraryTransferView: View {
     var body: some View {
         NavigationStack {
             presentedForm
-                .navigationTitle("导入与备份")
+                .navigationTitle(source == nil ? "导入与备份" : (source == .photos ? "相册导入" : "文件导入"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -78,6 +83,8 @@ struct LibraryTransferView: View {
                     }
                 }
                 .interactiveDismissDisabled(busy)
+                .photosPicker(isPresented: $selectingPhotos, selection: $selectedPhotos, maxSelectionCount: 50,
+                              selectionBehavior: .ordered, matching: .images)
         }
     }
 
@@ -117,14 +124,22 @@ struct LibraryTransferView: View {
     private var transferForm: some View {
         Form {
             Section("导入为新任务") {
-                Button("从文件导入图片或 PDF", systemImage: "doc.badge.plus") { selectingFiles = true }
-                PhotosPicker(selection: $selectedPhotos, maxSelectionCount: 50, matching: .images) {
-                    Label("从照片导入", systemImage: "photo.on.rectangle")
+                if source != nil {
+                    Picker("处理方式", selection: $workflow) {
+                        ForEach(ScanWorkflow.allCases) { Text($0.title).tag($0) }
+                    }.pickerStyle(.segmented)
                 }
-                Text("图片和 PDF 页面会按导入顺序加入新任务，并在本机识别文字。")
+                if source != .photos {
+                    Button("选择图片或 PDF", systemImage: "doc.badge.plus") { selectingFiles = true }
+                }
+                if source != .files {
+                    Button("选择照片", systemImage: "photo.on.rectangle") { selectingPhotos = true }
+                }
+                Text(target == .documentScan ? "保留原图并自动增强，可在预览中裁剪。" : "按导入顺序加入新文档，并在本机识别文字。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(busy)
+            if source == nil {
             Section("任务备份") {
                 if let document = library.activeDocument {
                     Text("当前任务：\(document.title)").font(.subheadline)
@@ -137,11 +152,16 @@ struct LibraryTransferView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(busy)
+            }
             if busy { progressSection }
             if let resultMessage {
                 Section("处理结果") { Text(resultMessage).font(.subheadline).textSelection(.enabled) }
             }
         }
+    }
+
+    private var target: ScanWorkflow {
+        source == nil ? (library.activeDocument?.workflow ?? .textRecognition) : workflow
     }
 
     private var progressSection: some View {
@@ -160,7 +180,7 @@ struct LibraryTransferView: View {
         guard !urls.isEmpty else { return }
         resultMessage = nil
         localBusy = true
-        library.enqueueImport(urls: urls, into: nil) { result in
+        library.enqueueImport(urls: urls, into: nil, workflow: target) { result in
             localBusy = false
             photoLoadingMessage = nil
             selectedPhotos = []
@@ -171,6 +191,9 @@ struct LibraryTransferView: View {
                 resultMessage = "已导入 \(summary.importedPages) 页。"
                 if !failures.isEmpty {
                     resultMessage = (resultMessage ?? "") + "\n\(failures.count) 项未能导入：\n" + failures.prefix(8).joined(separator: "\n")
+                } else if let onImported, let document = library.activeDocument, summary.importedPages > 0 {
+                    onImported(document)
+                    dismiss()
                 }
             case .failure(let error): errorMessage = error.localizedDescription
             }

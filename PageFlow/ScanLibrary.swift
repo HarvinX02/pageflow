@@ -100,15 +100,19 @@ struct ScanDocument: Identifiable, Codable, Equatable, Sendable {
     var pageOrder: [UUID]? = nil
     var tags: [String] = []
     var workflow: ScanWorkflow = .textRecognition
+    var isFavorite = false
+    var recentDate: Date { pages.map(\.capturedAt).max() ?? createdAt }
 
     init(id: UUID, title: String, createdAt: Date, pages: [ScanPage], watermarkText: String?,
-         pageOrder: [UUID]? = nil, tags: [String] = [], workflow: ScanWorkflow = .textRecognition) {
+         pageOrder: [UUID]? = nil, tags: [String] = [], workflow: ScanWorkflow = .textRecognition,
+         isFavorite: Bool = false) {
         self.id = id; self.title = title; self.createdAt = createdAt; self.pages = pages
         self.watermarkText = watermarkText; self.pageOrder = pageOrder; self.tags = tags
         self.workflow = workflow
+        self.isFavorite = isFavorite
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, createdAt, pages, watermarkText, pageOrder, tags, workflow }
+    private enum CodingKeys: String, CodingKey { case id, title, createdAt, pages, watermarkText, pageOrder, tags, workflow, isFavorite }
     init(from decoder: Decoder) throws {
         let v = try decoder.container(keyedBy: CodingKeys.self)
         id = try v.decode(UUID.self, forKey: .id)
@@ -119,6 +123,7 @@ struct ScanDocument: Identifiable, Codable, Equatable, Sendable {
         pageOrder = try v.decodeIfPresent([UUID].self, forKey: .pageOrder)
         tags = try v.decodeIfPresent([String].self, forKey: .tags) ?? []
         workflow = try v.decodeIfPresent(ScanWorkflow.self, forKey: .workflow) ?? .textRecognition
+        isFavorite = try v.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
     }
 }
 
@@ -151,6 +156,7 @@ struct RecycledScanItem: Identifiable, Codable, Equatable, Sendable {
     let documentPageOrder: [UUID]
     var documentTags: [String]? = nil
     var documentWorkflow: ScanWorkflow? = nil
+    var documentFavorite: Bool? = nil
 }
 
 enum PDFPaper: String, CaseIterable, Identifiable, Sendable {
@@ -355,7 +361,7 @@ final class ScanLibrary: ObservableObject {
                             documentTitle: document.title, originalIndex: position, deletedAt: Date(), reason: .replaced,
                             documentCreatedAt: document.createdAt, watermarkText: document.watermarkText,
                             documentPageOrder: document.pageOrder ?? document.pages.map(\.id), documentTags: document.tags,
-                            documentWorkflow: document.workflow))
+                            documentWorkflow: document.workflow, documentFavorite: document.isFavorite))
                         var order = document.pageOrder ?? document.pages.map(\.id)
                         order.insert(contentsOf: pages.map(\.id), at: min((order.firstIndex(of: targetID) ?? position) + 1, order.count))
                         storedDocuments[index].pageOrder = order
@@ -424,6 +430,28 @@ final class ScanLibrary: ObservableObject {
             activeDocumentID = oldActiveID
         }
         return id
+    }
+
+    @discardableResult
+    func startNewScan(_ workflow: ScanWorkflow) -> Bool {
+        guard !persistenceLocked, pendingCaptureCount == 0, !isImporting else { return false }
+        cancelReplacement()
+        if let draft = documents.first(where: {
+            $0.workflow == workflow && $0.pages.isEmpty && $0.tags.isEmpty && !$0.isFavorite &&
+            ($0.pageOrder ?? []).isEmpty && $0.watermarkText == nil &&
+            $0.title == (workflow == .documentScan ? "文件 " : "") + defaultTitle(at: $0.createdAt)
+        }) {
+            selectDocument(draft.id)
+            return activeDocumentID == draft.id
+        }
+        let id = createDocument(workflow: workflow)
+        return activeDocumentID == id
+    }
+
+    func toggleFavorite(_ id: UUID) {
+        guard !persistenceLocked, let index = documents.firstIndex(where: { $0.id == id }) else { return }
+        documents[index].isFavorite.toggle()
+        if !queueIndexSave() { documents[index].isFavorite.toggle() }
     }
 
     func openWorkflow(_ workflow: ScanWorkflow) {
@@ -658,7 +686,7 @@ final class ScanLibrary: ObservableObject {
                     id: item.documentID, title: item.documentTitle,
                     createdAt: item.documentCreatedAt, pages: [], watermarkText: item.watermarkText,
                     pageOrder: item.documentPageOrder, tags: item.documentTags ?? [],
-                    workflow: item.documentWorkflow ?? .textRecognition
+                    workflow: item.documentWorkflow ?? .textRecognition, isFavorite: item.documentFavorite ?? false
                 ), at: 0)
             }
             guard let index = documents.firstIndex(where: { $0.id == item.documentID }) else { continue }
@@ -883,12 +911,12 @@ final class ScanLibrary: ObservableObject {
         }
     }
 
-    func enqueueImport(urls: [URL], into documentID: UUID? = nil,
+    func enqueueImport(urls: [URL], into documentID: UUID? = nil, workflow: ScanWorkflow = .textRecognition,
                        completion: @escaping (Result<ImportSummary, Error>) -> Void) {
         guard !isImporting, pendingCaptureCount == 0, !persistenceLocked else {
             completion(.failure(ScanLibraryError.captureInProgress)); return
         }
-        let destinationID = documentID ?? createDocument()
+        let destinationID = documentID ?? createDocument(workflow: workflow)
         guard let document = documents.first(where: { $0.id == destinationID }) else {
             completion(.failure(ScanLibraryError.documentUnavailable)); return
         }
@@ -1042,13 +1070,14 @@ final class ScanLibrary: ObservableObject {
         for value in allPages.compactMap({ pageIDs[$0.id] }) where !order.contains(value) { order.append(value) }
         let document = ScanDocument(id: id, title: manifest.document.title + " · 恢复", createdAt: manifest.document.createdAt,
                                     pages: manifest.document.pages.map(mapped), watermarkText: manifest.document.watermarkText,
-                                    pageOrder: order, tags: manifest.document.tags, workflow: manifest.document.workflow)
+                                    pageOrder: order, tags: manifest.document.tags, workflow: manifest.document.workflow,
+                                    isFavorite: manifest.document.isFavorite)
         let recycled = manifest.recycledItems.map { item in
             RecycledScanItem(id: UUID(), page: mapped(item.page), documentID: id, documentTitle: document.title,
                              originalIndex: item.originalIndex, deletedAt: item.deletedAt, reason: item.reason,
                              documentCreatedAt: document.createdAt, watermarkText: item.watermarkText,
                              documentPageOrder: order, documentTags: document.tags,
-                             documentWorkflow: item.documentWorkflow)
+                             documentWorkflow: item.documentWorkflow, documentFavorite: item.documentFavorite)
         }
         return (document, recycled, files)
     }
@@ -1169,24 +1198,33 @@ final class ScanLibrary: ObservableObject {
         return destination
     }
 
+    func exportSnapshot(range: ClosedRange<Int>?, name: String?) throws -> ScanDocument {
+        guard var document = activeDocument else { throw ScanLibraryError.noActiveDocument }
+        guard !document.pages.isEmpty else { throw ScanLibraryError.emptyDocument }
+        if let range {
+            guard range.lowerBound >= 1, range.upperBound <= document.pages.count else {
+                throw ScanLibraryError.invalidPageSelection
+            }
+            document.pages = Array(document.pages[(range.lowerBound - 1)..<range.upperBound])
+            document.pageOrder = document.pages.map(\.id)
+        }
+        if let title = name?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { document.title = title }
+        return document
+    }
+
     func enqueuePDFExport(
         paper: PDFPaper,
         content: PDFContent = .text,
+        range: ClosedRange<Int>? = nil, name: String? = nil,
         completion: @escaping (Result<URL, Error>) -> Void
     ) {
         guard pendingCaptureCount == 0 else {
             completion(.failure(ScanLibraryError.captureInProgress))
             return
         }
-        guard let document = activeDocument else {
-            completion(.failure(ScanLibraryError.noActiveDocument))
-            return
-        }
-        guard !document.pages.isEmpty else {
-            completion(.failure(ScanLibraryError.emptyDocument))
-            return
-        }
-
+        let document: ScanDocument
+        do { document = try exportSnapshot(range: range, name: name) }
+        catch { completion(.failure(error)); return }
         let textLayout: [PageTextLayout]
         if content == .text {
             do {
@@ -1222,10 +1260,12 @@ final class ScanLibrary: ObservableObject {
         }
     }
 
-    func enqueueImageWordExport(completion: @escaping (Result<URL, Error>) -> Void) {
+    func enqueueImageWordExport(range: ClosedRange<Int>? = nil, name: String? = nil,
+                                completion: @escaping (Result<URL, Error>) -> Void) {
         guard pendingCaptureCount == 0 else { completion(.failure(ScanLibraryError.captureInProgress)); return }
-        guard let document = activeDocument else { completion(.failure(ScanLibraryError.noActiveDocument)); return }
-        guard !document.pages.isEmpty else { completion(.failure(ScanLibraryError.emptyDocument)); return }
+        let document: ScanDocument
+        do { document = try exportSnapshot(range: range, name: name) }
+        catch { completion(.failure(error)); return }
         let directory = pagesURL
         let destination = exportFileURL(for: document, extension: "docx")
         exportQueue.addOperation {
@@ -1306,13 +1346,18 @@ final class ScanLibrary: ObservableObject {
         documents.firstIndex { $0.id == activeDocumentID }
     }
 
-    private func newDocument(id: UUID = UUID()) -> ScanDocument {
+    private func defaultTitle(at date: Date) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return "扫描 \(formatter.string(from: date))"
+    }
+
+    private func newDocument(id: UUID = UUID()) -> ScanDocument {
+        let now = Date()
         return ScanDocument(
             id: id,
-            title: "扫描 \(formatter.string(from: Date()))",
-            createdAt: Date(),
+            title: defaultTitle(at: now),
+            createdAt: now,
             pages: [],
             watermarkText: nil
         )
@@ -1413,7 +1458,7 @@ final class ScanLibrary: ObservableObject {
             deletedAt: Date(), reason: reason,
             documentCreatedAt: document.createdAt, watermarkText: document.watermarkText,
             documentPageOrder: document.pageOrder ?? document.pages.map(\.id), documentTags: document.tags,
-            documentWorkflow: document.workflow
+            documentWorkflow: document.workflow, documentFavorite: document.isFavorite
         )
     }
 

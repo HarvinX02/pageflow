@@ -54,8 +54,9 @@ struct ContentView: View {
     @EnvironmentObject private var library: ScanLibrary
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var scanner = CameraScanner()
-    @AppStorage("pageflow.scanner.bottomControlsCollapsed.v2") private var bottomControlsCollapsed = true
-    @State private var scanMode: ScanMode = .spread
+    @AppStorage("pageflow.scanner.bottomControlsCollapsed.v2") private var bottomControlsCollapsed = false
+    @AppStorage("pageflow.feedback") private var feedback = true
+    @State private var scanMode: ScanMode = .single
     @State private var showingLibrary = false
     @State private var showingPages = false
     @State private var showingFinishOptions = false
@@ -73,6 +74,10 @@ struct ContentView: View {
     @State private var recycleNoticeID = UUID()
     @State private var modeBeforeReplacement: ScanMode?
     @State private var replacementIsSaving = false
+
+    init(reviewFirst: Bool = false) {
+        _showingPages = State(initialValue: reviewFirst)
+    }
 
     private var navigationLocked: Bool { scanner.isCapturing || isPreparingPreview || replacementIsSaving }
 
@@ -146,7 +151,7 @@ struct ContentView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
     }
 
     private var portraitScannerOverlay: some View {
@@ -260,6 +265,7 @@ struct ContentView: View {
         }
         .onDisappear {
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
+            library.cancelReplacement()
             scanner.stop()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
@@ -268,6 +274,7 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, _ in updateCameraRunning() }
         .onChange(of: showingLibrary) { _, _ in updateCameraRunning() }
         .onChange(of: showingPages) { _, _ in updateCameraRunning() }
+        .onChange(of: showingCloudOCR) { _, _ in updateCameraRunning() }
         .onChange(of: sharedFile?.id) { _, _ in updateCameraRunning() }
         .onChange(of: isPreparingPreview) { _, _ in updateCameraRunning() }
         .onChange(of: pdfPreview?.id) { _, _ in updateCameraRunning() }
@@ -319,15 +326,13 @@ struct ContentView: View {
         .sheet(isPresented: $showingLibrary) {
             DocumentLibraryView()
                 .environmentObject(library)
-                .preferredColorScheme(.light)
         }
         .sheet(isPresented: $showingPages) {
             PageListView()
                 .environmentObject(library)
-                .preferredColorScheme(.light)
         }
         .sheet(isPresented: $showingCloudOCR) {
-            CloudOCRDocumentView().preferredColorScheme(.light)
+            CloudOCRDocumentView()
         }
         .sheet(item: $sharedFile) { item in
             ShareSheet(url: item.url)
@@ -336,13 +341,11 @@ struct ContentView: View {
             cleanDismissedPreviews()
         }) { item in
             PDFPreviewSheet(item: item)
-                .preferredColorScheme(.light)
         }
         .sheet(item: $imagePreview, onDismiss: {
             cleanDismissedPreviews()
         }) { item in
             ImageExportPreviewSheet(item: item)
-                .preferredColorScheme(.light)
         }
     }
 
@@ -711,7 +714,7 @@ struct ContentView: View {
             replacementIsSaving = false
             switch result {
             case .success:
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                if feedback { UINotificationFeedbackGenerator().notificationOccurred(.success) }
                 if replacing {
                     recycleNotice = "第 \(pageNumber ?? 1) 页已重扫，原页已移入回收站"
                     recycleNoticeID = UUID()
@@ -751,7 +754,7 @@ struct ContentView: View {
     }
 
     private func updateCameraRunning() {
-        if scenePhase == .active && !showingLibrary && !showingPages &&
+        if scenePhase == .active && !showingLibrary && !showingPages && !showingCloudOCR &&
             sharedFile == nil && pdfPreview == nil && imagePreview == nil && !isPreparingPreview {
             scanner.start()
         } else {

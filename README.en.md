@@ -57,6 +57,7 @@ The Android APK is also in the repository root. Open it on your phone and follow
 
 | Date | Change |
 | :--- | :--- |
+| **2026.12.14 · 2.0 beta** | Start a scan, recognize text, or import from Home. Reopen recent and favorite documents, organize pages, preview a page range, and customize appearance and capture feedback. The App Store link still points to the public release. |
 | **2026.12.10** | Unified iOS and Android in `pageflow`, with an Android APK and both scanning workflows. |
 | **2026.12.09** | Start screen, dedicated document scanning, full-screen zoom, and export confirmation. |
 | **2026.12.08** | Enhancement adjustments for background noise, text edges, and red stamps. |
