@@ -64,7 +64,7 @@ data class ScannerUiState(
     /** Clockwise quarter turns from the portrait preview to the physical-upright frame. */
     val quarterTurns: Int = 0,
     val autoEnabled: Boolean = false,
-    val scansSpread: Boolean = true,
+    val scansSpread: Boolean = false,
     val orientationMode: ScannerOrientationMode = ScannerOrientationMode.automatic,
     /** Aspect (w / h) of the portrait analysis frame, for mapping the outline onto the preview. */
     val previewAspect: Double = 0.75,
@@ -87,7 +87,7 @@ class CameraScanner(private val context: Context) {
     private val gate = AutoCaptureGate()
     @Volatile private var autoEnabled = false
     @Volatile private var storageBusy = false
-    @Volatile private var scansSpread = true
+    @Volatile private var scansSpread = false
     @Volatile var documentScanEnabled = false
     @Volatile private var physicalTurns = 0
     @Volatile private var orientationMode = ScannerOrientationMode.automatic

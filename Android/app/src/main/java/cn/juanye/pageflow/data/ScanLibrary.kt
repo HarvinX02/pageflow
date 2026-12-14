@@ -184,9 +184,11 @@ class ScanLibrary(private val context: Context) {
         }
     }
 
+    private fun defaultTitle(time: Long) = "扫描 " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(time))
+
     private fun newDocument(workflow: ScanWorkflow = ScanWorkflow.textRecognition): ScanDocument {
-        val title = "扫描 " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date())
-        return ScanDocument(newID(), title, System.currentTimeMillis(), emptyList(), workflow = workflow)
+        val time = System.currentTimeMillis()
+        return ScanDocument(newID(), defaultTitle(time), time, emptyList(), workflow = workflow)
     }
 
     private fun recycleItem(page: ScanPage, document: ScanDocument, index: Int, reason: RecycleReason) = RecycledScanItem(
@@ -195,6 +197,7 @@ class ScanLibrary(private val context: Context) {
         watermarkText = document.watermarkText, documentPageOrder = document.pageOrder ?: document.pages.map { it.id },
         documentTags = document.tags,
         documentWorkflow = document.workflow,
+        documentFavorite = document.isFavorite,
     )
 
     private fun cleanedText(text: String, watermark: String?): String =
@@ -207,6 +210,21 @@ class ScanLibrary(private val context: Context) {
         update { it.copy(documents = listOf(document) + it.documents, activeDocumentID = document.id) }
         saveIndex()
         return document.id
+    }
+
+    fun startNewScan(workflow: ScanWorkflow) {
+        check(s.pendingCaptureCount == 0) { "请等待扫描页保存完成。" }
+        cancelReplacement()
+        val draft = s.documents.firstOrNull {
+            it.workflow == workflow && it.pages.isEmpty() && it.tags.isEmpty() && !it.isFavorite &&
+                it.pageOrder.isNullOrEmpty() && it.watermarkText == null && it.title == defaultTitle(it.createdAt)
+        }
+        if (draft != null) selectDocument(draft.id) else createDocument(workflow)
+    }
+
+    fun toggleFavorite(id: String) {
+        updateDocument(id) { it.copy(isFavorite = !it.isFavorite) }
+        saveIndex()
     }
 
     fun openWorkflow(workflow: ScanWorkflow) {
@@ -538,7 +556,7 @@ class ScanLibrary(private val context: Context) {
             for (item in selected.sortedBy { it.originalIndex }) {
                 if (docs.none { it.id == item.documentID }) {
                     docs.add(0, ScanDocument(item.documentID, item.documentTitle, item.documentCreatedAt, emptyList(),
-                        item.watermarkText, item.documentPageOrder, item.documentTags ?: emptyList(), item.documentWorkflow))
+                        item.watermarkText, item.documentPageOrder, item.documentTags ?: emptyList(), item.documentWorkflow, item.documentFavorite))
                 }
                 val i = docs.indexOfFirst { it.id == item.documentID }
                 val d = docs[i]
@@ -618,8 +636,8 @@ class ScanLibrary(private val context: Context) {
 
     data class ImportSummary(val importedPages: Int, val failures: List<String>)
 
-    fun enqueueImport(uris: List<Uri>, onDone: (ImportSummary) -> Unit) {
-        val documentID = createDocument()
+    fun enqueueImport(uris: List<Uri>, workflow: ScanWorkflow = ScanWorkflow.textRecognition, onDone: (ImportSummary) -> Unit) {
+        val documentID = createDocument(workflow)
         val document = s.documents.first { it.id == documentID }
         beginPending(documentID)
         update { it.copy(operationMessage = "正在导入") }
@@ -636,12 +654,19 @@ class ScanLibrary(private val context: Context) {
                         for (bitmap in bitmaps) {
                             val id = newID()
                             val sourceName = "source-${newID()}.jpg"
-                            FileOutputStream(File(pagesDir, sourceName)).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-                            val page = ScanPage(id = id, capturedAt = System.currentTimeMillis(), imageFileName = "$id.jpg",
-                                sourceImageFileName = sourceName, cropCorners = PagePoint.fullPage)
-                            writePageImage(bitmap, page)
-                            bitmap.recycle()
-                            out.add(page)
+                            val fileScan = workflow == ScanWorkflow.documentScan
+                            try {
+                                val source = File(pagesDir, sourceName)
+                                FileOutputStream(source).use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+                                val page = ScanPage(id = id, capturedAt = System.currentTimeMillis(), imageFileName = "$id.jpg",
+                                    sourceImageFileName = sourceName, cropCorners = PagePoint.fullPage,
+                                    imageFilter = if (fileScan) PageImageFilter.enhanced else null)
+                                if (fileScan) {
+                                    val enhanced = ImageEditProcessing.render(source, PagePoint.fullPage, 0, PageImageFilter.enhanced)
+                                    try { writePageImage(enhanced, page) } finally { enhanced.recycle() }
+                                } else writePageImage(bitmap, page)
+                                out.add(page)
+                            } finally { bitmap.recycle() }
                         }
                         out
                     }

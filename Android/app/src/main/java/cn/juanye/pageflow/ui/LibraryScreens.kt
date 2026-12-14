@@ -17,6 +17,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.material3.FilterChip
+import cn.juanye.pageflow.model.ScanWorkflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -72,19 +80,47 @@ private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DocumentsScreen(library: ScanLibrary, nav: Navigator) {
+fun DocumentsScreen(library: ScanLibrary, nav: Navigator, home: Boolean = false, unified: Boolean = false, focusSearch: Boolean = false) {
     val st by library.state.collectAsState()
+    var filter by remember { mutableStateOf(0) }
+    val focus = remember { FocusRequester() }
+    var photos by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var importWorkflow by rememberSaveable { mutableStateOf(ScanWorkflow.textRecognition) }
+    fun open(d: ScanDocument) {
+        library.cancelReplacement()
+        library.selectDocument(d.id)
+        nav.filePosition = 0
+        val file = d.workflow == ScanWorkflow.documentScan
+        if (!unified && !file) nav.replaceTop(Screen.Pages)
+        else if (d.pages.isEmpty()) nav.openCamera(file)
+        else nav.openPages(file)
+    }
     var query by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<ScanDocument?>(null) }
     var tagging by remember { mutableStateOf<ScanDocument?>(null) }
     var deleting by remember { mutableStateOf<ScanDocument?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var importResult by remember { mutableStateOf<String?>(null) }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) library.enqueueImport(uris) { summary ->
-            importResult = "已导入 ${summary.importedPages} 页。" + if (summary.failures.isEmpty()) "" else
-                "\n${summary.failures.size} 项未能导入：\n" + summary.failures.joinToString("\n")
+    fun importUris(uris: List<Uri>) {
+        if (uris.isNotEmpty()) library.enqueueImport(uris, importWorkflow) { summary ->
+            val document = library.state.value.activeDocument
+            if (summary.failures.isEmpty() && document != null && summary.importedPages > 0) open(document)
+            else importResult = "已导入 ${summary.importedPages} 页。\n" + summary.failures.joinToString("\n")
         }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { importUris(it) }
+    val photoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { importUris(it) }
+    photos?.let { fromPhotos ->
+        fun choose(workflow: ScanWorkflow) {
+            importWorkflow = workflow; photos = null
+            if (fromPhotos) photoLauncher.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            else importLauncher.launch(arrayOf("image/*", "application/pdf"))
+        }
+        AlertDialog(onDismissRequest = { photos = null }, title = { Text(if (fromPhotos) "相册导入" else "文件导入") },
+            text = { Column {
+                TextButton(onClick = { choose(ScanWorkflow.documentScan) }) { Text("文件扫描 · 保留原图并增强") }
+                TextButton(onClick = { choose(ScanWorkflow.textRecognition) }) { Text("文字识别 · 在本机提取文字") }
+            } }, confirmButton = { TextButton(onClick = { photos = null }) { Text("取消") } })
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -98,24 +134,47 @@ fun DocumentsScreen(library: ScanLibrary, nav: Navigator) {
         runCatching { library.backupDocument(d.id) }
             .onSuccess { shareFiles(context, listOf(it), "application/octet-stream") }.onFailure { error = it.message }
     }
-    val documents = remember(st.revision, query) { library.searchDocuments(query).filter { it.workflow == cn.juanye.pageflow.model.ScanWorkflow.textRecognition } }
+    val documents = remember(st.documents, query, filter, home, unified) {
+        val matches = library.searchDocuments(query).filter { doc ->
+            when {
+                home -> doc.pages.isNotEmpty()
+                !unified || filter == 2 -> doc.workflow == ScanWorkflow.textRecognition
+                filter == 1 -> doc.workflow == ScanWorkflow.documentScan
+                filter == 3 -> doc.isFavorite
+                else -> true
+            }
+        }.sortedByDescending { it.recentDate }
+        if (home) matches.take(6) else matches
+    }
     Scaffold(topBar = {
-        TopAppBar(title = { Text("扫描任务") }, navigationIcon = {
+        if (!home) TopAppBar(title = { Text(if (unified) "我的文档" else "扫描任务", maxLines = 1) }, navigationIcon = {
             IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
         }, actions = {
-            TextButton(onClick = { importLauncher.launch(arrayOf("image/*", "application/pdf")) }) { Text("导入") }
+            if (!unified) TextButton(onClick = { importLauncher.launch(arrayOf("image/*", "application/pdf")) }) { Text("导入") }
             TextButton(onClick = { restoreLauncher.launch(arrayOf("*/*")) }) { Text("恢复备份") }
-            TextButton(onClick = { nav.push(Screen.RecycleBin) }) { Text("回收站 · ${st.recycledItems.size}") }
-            IconButton(onClick = { library.createDocument(); nav.pop() }) { Icon(Icons.Default.Add, "新建扫描任务") }
+            IconButton(onClick = { nav.push(Screen.RecycleBin) }) { Icon(Icons.Default.Delete, "回收站 · ${st.recycledItems.size}") }
+            if (!unified) IconButton(onClick = { library.createDocument(); nav.pop() }) { Icon(Icons.Default.Add, "新建扫描任务") }
         })
     }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            OutlinedTextField(query, { query = it }, placeholder = { Text("搜索标题、标签或识别文字") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
+            if (!home) {
+                OutlinedTextField(query, { query = it }, placeholder = { Text("搜索标题、标签或识别文字") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).padding(horizontal = 12.dp, vertical = 6.dp))
+                LaunchedEffect(focusSearch) { if (focusSearch) focus.requestFocus() }
+                if (unified) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("全部", "文件扫描", "文字识别", "收藏").forEachIndexed { i, title ->
+                        FilterChip(filter == i, { filter = i }, label = { Text(title) })
+                    }
+                }
+            }
             LazyColumn(Modifier.fillMaxSize()) {
+                if (home) item { HomeActions(library, nav) { photos = it } }
+                if (documents.isEmpty()) item {
+                    Text(if (home) "还没有文档。拍摄纸张，或从相册和文件导入。" else "没有匹配的文档", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 items(documents, key = { it.id }) { d ->
-                    DocumentRow(d, d.id == st.activeDocumentID, library,
-                        onOpen = { library.selectDocument(d.id); nav.replaceTop(Screen.Pages) },
+                    DocumentRow(d, !unified && d.id == st.activeDocumentID, library,
+                        onOpen = { open(d) },
                         onRename = { renaming = d }, onTags = { tagging = d }, onDelete = { deleting = d }, onBackup = { backup(d) })
                     HorizontalDivider()
                 }
@@ -140,7 +199,7 @@ fun DocumentsScreen(library: ScanLibrary, nav: Navigator) {
     }
     importResult?.let { msg ->
         AlertDialog(onDismissRequest = { importResult = null }, title = { Text("处理结果") }, text = { Text(msg) },
-            confirmButton = { TextButton(onClick = { importResult = null; nav.replaceTop(Screen.Pages) }) { Text("好") } })
+            confirmButton = { TextButton(onClick = { importResult = null; st.activeDocument?.let { open(it) } }) { Text("好") } })
     }
     ErrorDialog(error) { error = null }
 }
@@ -156,15 +215,17 @@ private fun DocumentRow(d: ScanDocument, active: Boolean, library: ScanLibrary, 
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(d.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(d.title + if (d.isFavorite) "  ★" else "", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (active) MaterialTheme.colorScheme.primary else Color.Unspecified)
-            Text("${d.pages.size} 页 · ${dateFormat.format(Date(d.createdAt))}", style = MaterialTheme.typography.bodySmall)
+            val mode = if (d.workflow == ScanWorkflow.documentScan) "文件扫描" else "文字识别"
+            Text("$mode · ${d.pages.size} 页 · ${dateFormat.format(Date(d.recentDate))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (d.tags.isNotEmpty()) Text(d.tags.joinToString(" · ") { "#$it" }, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary)
         }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "任务管理") }
             DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem(text = { Text(if (d.isFavorite) "取消收藏" else "收藏") }, onClick = { menu = false; library.toggleFavorite(d.id) })
                 DropdownMenuItem(text = { Text("重命名") }, onClick = { menu = false; onRename() })
                 DropdownMenuItem(text = { Text("编辑标签") }, onClick = { menu = false; onTags() })
                 DropdownMenuItem(text = { Text("备份此任务") }, onClick = { menu = false; onBackup() })
@@ -234,6 +295,7 @@ fun PagesScreen(library: ScanLibrary, nav: Navigator) {
             } else if (sorting) {
                 TextButton(onClick = { sorting = false }) { Text("结束排序") }
             } else {
+                IconButton(onClick = { nav.openCamera(false) }) { Icon(Icons.Default.Add, "继续拍摄") }
                 TextButton(onClick = { selecting = true }) { Text("选择") }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "扫描文字操作") }

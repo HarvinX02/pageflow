@@ -166,7 +166,16 @@ data class ScanDocument(
     val pageOrder: List<String>? = null,
     val tags: List<String> = emptyList(),
     val workflow: ScanWorkflow = ScanWorkflow.textRecognition,
-)
+    val isFavorite: Boolean = false,
+) {
+    val recentDate get() = pages.maxOfOrNull { it.capturedAt } ?: createdAt
+
+    fun exportSnapshot(first: Int, last: Int, name: String): ScanDocument {
+        require(first in 1..last && last <= pages.size) { "请选择有效的页码范围。" }
+        val selected = pages.subList(first - 1, last).toList()
+        return copy(title = name.trim().ifBlank { title }, pages = selected, pageOrder = selected.map { it.id })
+    }
+}
 
 @Serializable
 enum class RecycleReason(val title: String) {
@@ -191,6 +200,7 @@ data class RecycledScanItem(
     val documentPageOrder: List<String> = emptyList(),
     val documentTags: List<String>? = null,
     val documentWorkflow: ScanWorkflow = ScanWorkflow.textRecognition,
+    val documentFavorite: Boolean = false,
 )
 
 @Serializable

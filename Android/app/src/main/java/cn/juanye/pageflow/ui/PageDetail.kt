@@ -86,7 +86,7 @@ fun PageDetailScreen(library: ScanLibrary, nav: Navigator, pageID: String) {
         return
     }
     val index = document.pages.indexOf(page)
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(1) }
     var menu by remember { mutableStateOf(false) }
     var filterMenu by remember { mutableStateOf(false) }
     var editingAll by remember { mutableStateOf(false) }
@@ -121,7 +121,7 @@ fun PageDetailScreen(library: ScanLibrary, nav: Navigator, pageID: String) {
                     DropdownMenuItem(text = { Text("重扫替换此页") }, onClick = {
                         menu = false
                         runCatching { library.selectDocument(document.id); library.requestReplacement(page.id) }
-                            .onSuccess { nav.popToRoot() }.onFailure { error = it.message }
+                            .onSuccess { nav.pop(); nav.openCamera(false) }.onFailure { error = it.message }
                     })
                 }
                 DropdownMenu(filterMenu, { filterMenu = false }) {
@@ -141,7 +141,7 @@ fun PageDetailScreen(library: ScanLibrary, nav: Navigator, pageID: String) {
     }) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             TabRow(tab) {
-                listOf("图像", "文字", "对照", "增强").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) }
+                listOf("图像", "文字", "对照", "云端").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) }
             }
             val text = page.recognizedText
             val textView: @Composable (Modifier) -> Unit = { m ->

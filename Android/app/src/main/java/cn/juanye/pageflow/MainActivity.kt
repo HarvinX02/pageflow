@@ -13,6 +13,9 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import cn.juanye.pageflow.data.ScanLibrary
 import cn.juanye.pageflow.scan.CameraScanner
@@ -36,11 +39,13 @@ class PageFlowApp : Application() {
 
 sealed class Screen {
     data object Home : Screen()
+    data object Settings : Screen()
+    data class Library(val focusSearch: Boolean = false) : Screen()
     data object FileScan : Screen()
     data object FilePages : Screen()
     data object FileTasks : Screen()
     data class FileImage(val path: String, val title: String) : Screen()
-    data class FileExport(val pdfPath: String, val exportPath: String, val mime: String) : Screen()
+    data class FileExport(val pdfPath: String, val exportPath: String, val mime: String, val name: String) : Screen()
     data object Scan : Screen()
     data object Documents : Screen()
     data object Pages : Screen()
@@ -51,6 +56,15 @@ sealed class Screen {
 }
 
 class Navigator(private val stack: MutableList<Screen>) {
+    var filePosition by mutableIntStateOf(0)
+    fun openCamera(file: Boolean) {
+        val camera = if (file) Screen.FileScan else Screen.Scan
+        if (stack.getOrNull(stack.lastIndex - 1) == camera) pop() else push(camera)
+    }
+    fun openPages(file: Boolean) {
+        val pages = if (file) Screen.FilePages else Screen.Pages
+        if (stack.getOrNull(stack.lastIndex - 1) == pages) pop() else push(pages)
+    }
     val current: Screen get() = stack.last()
     val canPop get() = stack.size > 1
     fun push(screen: Screen) { stack.add(screen) }
@@ -67,21 +81,27 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = application as PageFlowApp
         setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF34C759)) else lightColorScheme(primary = Color(0xFF1E8E3E))) {
-                AppRoot(app)
+            val prefs = getSharedPreferences("pageflow.ui", MODE_PRIVATE)
+            var appearance by remember { mutableIntStateOf(prefs.getInt("appearance", 0)) }
+            val dark = when (appearance) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF70D6B4), onPrimary = Color(0xFF103D32),
+                surface = Color(0xFF141B18), background = Color(0xFF141B18)) else lightColorScheme(primary = Color(0xFF106650),
+                surface = Color.White, background = Color.White, primaryContainer = Color(0xFFE4F2EB), onPrimaryContainer = Color(0xFF123F33))) {
+                AppRoot(app, appearance) { appearance = it; prefs.edit().putInt("appearance", it).apply() }
             }
         }
     }
 }
 
 @Composable
-fun AppRoot(app: PageFlowApp) {
+fun AppRoot(app: PageFlowApp, appearance: Int, onAppearance: (Int) -> Unit) {
     val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
     val nav = remember { Navigator(stack) }
     BackHandler(enabled = stack.size > 1) { nav.pop() }
     when (val screen = stack.last()) {
-        Screen.Home -> cn.juanye.pageflow.ui.HomeScreen(app.library, nav)
+        Screen.Home -> DocumentsScreen(app.library, nav, home = true, unified = true)
+        is Screen.Library -> DocumentsScreen(app.library, nav, unified = true, focusSearch = screen.focusSearch)
+        Screen.Settings -> cn.juanye.pageflow.ui.SettingsScreen(app.library, nav, appearance, onAppearance)
         Screen.FileScan -> ScanScreen(app.library, app.scanner, nav, documentMode = true)
         Screen.FilePages -> cn.juanye.pageflow.ui.FilePagesScreen(app.library, nav)
         Screen.FileTasks -> cn.juanye.pageflow.ui.FileTasksScreen(app.library, nav)

@@ -87,10 +87,20 @@ import kotlin.math.max
 
 @Composable
 fun ScanScreen(library: ScanLibrary, scanner: CameraScanner, nav: Navigator, documentMode: Boolean = false) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val prefs = LocalContext.current.getSharedPreferences("pageflow.ui", 0)
+    val replacingNow = library.state.collectAsState().value.replacementTargetPageID != null
+    androidx.activity.compose.BackHandler(enabled = replacingNow) {
+        library.cancelReplacement()
+        nav.openPages(documentMode)
+    }
     androidx.activity.compose.BackHandler(enabled = library.state.collectAsState().value.pendingCaptureCount > 0 || scanner.state.collectAsState().value.isCapturing) { }
     DisposableEffect(documentMode) {
         scanner.documentScanEnabled = documentMode
-        if (documentMode) scanner.setScansSpread(false)
+        if (documentMode) {
+            scanner.setScansSpread(false)
+            scanner.setAutoEnabled(!prefs.getBoolean("manual", false) && !replacingNow)
+        }
         onDispose { scanner.documentScanEnabled = false }
     }
     val context = LocalContext.current
@@ -127,8 +137,14 @@ fun ScanScreen(library: ScanLibrary, scanner: CameraScanner, nav: Navigator, doc
             val replacing = library.state.value.replacementTargetPageID
             val number = replacing?.let { id -> library.state.value.activePages.indexOfFirst { it.id == id } + 1 }
             library.enqueueCapture(payload) { result ->
+                if (result.isSuccess && prefs.getBoolean("feedback", true)) {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                }
                 if (replacing != null) {
                     notice = result.fold({ "第 ${number ?: 1} 页已重扫，原页已移入回收站" }, { "重扫页保存失败，原页仍然保留：${it.message}" })
+                    if (result.isSuccess && documentMode) { nav.filePosition = (number ?: 1) - 1; nav.openPages(true) }
+                } else if (documentMode && result.isSuccess) {
+                    nav.filePosition = library.state.value.activePages.lastIndex.coerceAtLeast(0)
                 }
             }
         }
@@ -161,7 +177,7 @@ fun ScanScreen(library: ScanLibrary, scanner: CameraScanner, nav: Navigator, doc
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(Color(0x99000000))
-                    .clickable(enabled = !sc.isCapturing && lib.pendingCaptureCount == 0) { nav.push(if (documentMode) Screen.FileTasks else Screen.Documents) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    .clickable(enabled = !replacingNow && !sc.isCapturing && lib.pendingCaptureCount == 0) { nav.push(if (documentMode) Screen.FileTasks else Screen.Documents) }.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Folder, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -169,7 +185,7 @@ fun ScanScreen(library: ScanLibrary, scanner: CameraScanner, nav: Navigator, doc
                 }
                 Spacer(Modifier.width(8.dp))
                 if (documentMode) {
-                    TextButton(enabled = !sc.isCapturing && lib.pendingCaptureCount == 0, onClick = { nav.push(Screen.FilePages) }) {
+                    TextButton(enabled = !replacingNow && !sc.isCapturing && lib.pendingCaptureCount == 0, onClick = { nav.openPages(true) }) {
                         Text("已扫描 ${lib.activePages.size}", color = Color.White)
                     }
                 } else Box {
@@ -195,7 +211,7 @@ fun ScanScreen(library: ScanLibrary, scanner: CameraScanner, nav: Navigator, doc
                 Row(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(14.dp)).background(Color(0xCCFF9500))
                     .padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("重扫第 $number 页 · 仅替换这一页", color = Color.White, fontSize = 14.sp)
-                    TextButton(onClick = { library.cancelReplacement() }) { Text("取消重扫", color = Color.White) }
+                    TextButton(enabled = !sc.isCapturing && lib.pendingCaptureCount == 0, onClick = { library.cancelReplacement(); nav.openPages(documentMode) }) { Text("取消重扫", color = Color.White) }
                 }
             }
         }
@@ -213,24 +229,34 @@ fun ScanScreen(library: ScanLibrary, scanner: CameraScanner, nav: Navigator, doc
                 // Pages thumbnail
                 val last = lib.activePages.lastOrNull()
                 Box(Modifier.size(52.dp).rotate(iconRotation).clip(RoundedCornerShape(8.dp)).border(1.dp, Color.White, RoundedCornerShape(8.dp))
-                    .clickable(enabled = !sc.isCapturing && lib.pendingCaptureCount == 0) { nav.push(if (documentMode) Screen.FilePages else Screen.Pages) }, contentAlignment = Alignment.Center) {
+                    .clickable(enabled = !replacingNow && !sc.isCapturing && lib.pendingCaptureCount == 0) { nav.openPages(documentMode) }, contentAlignment = Alignment.Center) {
                     if (last != null) FileImage(library.thumbnailFile(last), 200, Modifier.fillMaxSize(), ContentScale.Crop)
                     Text("${lib.activePages.size}", color = Color.White, fontWeight = FontWeight.Bold,
                         modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0x99000000)).padding(horizontal = 5.dp))
                 }
-                ToolButton(Icons.Default.AddAPhoto, "补扫", iconRotation, sc.isRunning && !sc.isCapturing) { scanner.captureManually() }
+                if (!documentMode) ToolButton(Icons.Default.AddAPhoto, "补扫", iconRotation, sc.isRunning && !sc.isCapturing) { scanner.captureManually() }
+                if (documentMode) {
+                    Box(Modifier.size(76.dp).border(2.dp, Color.White, CircleShape).padding(6.dp).clip(CircleShape)
+                        .background(Color.White).clickable(enabled = sc.isRunning && !sc.isCapturing && lib.pendingCaptureCount == 0) { scanner.captureManually() },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.AddAPhoto, if (replacingNow) "重扫此页" else "手动拍摄", tint = Color(0xFF106650))
+                    }
+                    ToolButton(if (sc.autoEnabled) Icons.Default.Pause else Icons.Default.PlayArrow, if (sc.autoEnabled) "暂停自动" else "开启自动",
+                        iconRotation, !replacingNow && sc.isRunning && !sc.isCapturing) { scanner.setAutoEnabled(!sc.autoEnabled) }
+                } else {
                 Box(Modifier.size(74.dp).rotate(iconRotation).clip(CircleShape)
-                    .background(if (sc.autoEnabled) Color(0xFFFF3B30) else Color(0xFF34C759))
-                    .clickable(enabled = sc.isRunning) { scanner.setAutoEnabled(!sc.autoEnabled) }, contentAlignment = Alignment.Center) {
+                    .background(if (sc.autoEnabled) Color(0xFF9E402D) else Color(0xFF106650))
+                    .clickable(enabled = sc.isRunning && !replacingNow) { scanner.setAutoEnabled(!sc.autoEnabled) }, contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(if (sc.autoEnabled) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Color.White)
                         Text(if (sc.autoEnabled) "暂停" else "开始", color = Color.White, fontSize = 12.sp)
                     }
                 }
-                ToolButton(Icons.Default.Folder, "任务", iconRotation, !sc.isCapturing && lib.pendingCaptureCount == 0) { nav.push(if (documentMode) Screen.FileTasks else Screen.Documents) }
-                ToolButton(Icons.Default.Check, "完成", iconRotation, lib.activePages.isNotEmpty() && !sc.isCapturing && lib.pendingCaptureCount == 0) {
+                ToolButton(Icons.Default.Folder, "任务", iconRotation, !replacingNow && !sc.isCapturing && lib.pendingCaptureCount == 0) { nav.push(Screen.Documents) }
+                ToolButton(Icons.Default.Check, "完成", iconRotation, !replacingNow && lib.activePages.isNotEmpty() && !sc.isCapturing && lib.pendingCaptureCount == 0) {
                     scanner.setAutoEnabled(false)
-                    if (documentMode) nav.push(Screen.FilePages) else showFinish = true
+                    showFinish = true
+                }
                 }
             }
         }

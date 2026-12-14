@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.graphics.asAndroidBitmap
 import cn.juanye.pageflow.data.*
 import cn.juanye.pageflow.image.ImageEditProcessing
@@ -44,7 +46,8 @@ class FileScanningTest {
         val old = """{"id":"old","title":"Old document","createdAt":0,"pages":[]}"""
         val document = ScanLibrary.json.decodeFromString<ScanDocument>(old)
         assertEquals(ScanWorkflow.textRecognition, document.workflow)
-        val file = document.copy(workflow = ScanWorkflow.documentScan)
+        assertFalse(document.isFavorite)
+        val file = document.copy(workflow = ScanWorkflow.documentScan, isFavorite = true)
         assertEquals(file, ScanLibrary.json.decodeFromString<ScanDocument>(ScanLibrary.json.encodeToString(file)))
     }
 
@@ -96,6 +99,12 @@ class FileScanningTest {
         assertTrue("Crop timed out", cropped.await(90, TimeUnit.SECONDS))
         cropResult!!.getOrThrow()
         val document = library.state.value.activeDocument!!
+        val selection = document.exportSnapshot(2, 2, "第二页")
+        assertEquals("第二页", selection.title)
+        assertEquals(listOf(document.pages[1]), selection.pages)
+        assertEquals(2, document.pages.size)
+        assertTrue(runCatching { document.exportSnapshot(0, 1, "") }.isFailure)
+        assertTrue(runCatching { document.exportSnapshot(1, 3, "") }.isFailure)
         assertEquals(crop, document.pages.first().cropCorners)
         assertEquals(first.sourceImageFileName, document.pages.first().sourceImageFileName)
         assertTrue(library.state.value.runningOCR.isEmpty())
@@ -136,6 +145,13 @@ class FileScanningTest {
             assertEquals(textID, library.state.value.activeDocumentID)
             library.openWorkflow(ScanWorkflow.documentScan)
             assertEquals(document.id, library.state.value.activeDocumentID)
+            library.toggleFavorite(document.id)
+            library.startNewScan(ScanWorkflow.documentScan)
+            val draft = library.state.value.activeDocumentID
+            assertNotEquals(document.id, draft)
+            library.startNewScan(ScanWorkflow.documentScan)
+            assertEquals(draft, library.state.value.activeDocumentID)
+            assertTrue(library.state.value.documents.first { it.id == document.id }.isFavorite)
         }
         original.recycle()
     }
@@ -143,9 +159,18 @@ class FileScanningTest {
     @Test fun homeScreenShowsBothWorkflows() {
         compose.onNodeWithText("文件扫描").assertIsDisplayed()
         compose.onNodeWithText("文字识别").assertIsDisplayed()
+        compose.onNodeWithText("文件导入").assertIsDisplayed()
+        compose.onNodeWithText("相册导入").assertIsDisplayed()
+        compose.onNodeWithText("最近文档").assertIsDisplayed()
         val screenshot = compose.onRoot().captureToImage().asAndroidBitmap()
         assertTrue(screenshot.width > 300)
         val output = File(context.getExternalFilesDir(null), "review-home.png")
         output.outputStream().use { screenshot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.onNodeWithContentDescription("设置").performClick()
+        compose.onNodeWithText("外观").assertIsDisplayed()
+        compose.onNodeWithText("返回").performClick()
+        compose.onNodeWithText("查看全部 ›").performClick()
+        compose.onNodeWithText("收藏").performClick()
+        compose.onNodeWithText("我的文档").assertIsDisplayed()
     }
 }
